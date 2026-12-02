@@ -25,19 +25,27 @@ test('the script sends a local link to the bridge', async () => {
     })
   })
   await new Promise<void>(resolve => server.listen(socket, resolve))
-  await new Promise<void>((resolve, reject) =>
-    execFile(process.execPath.includes('electron') ? 'node' : process.execPath, [script, 'http://localhost:5173/'], { env: { ...process.env, CLAUDE_IDE_SOCKET: socket } }, error => (error ? reject(error) : resolve())),
-  )
-  server.close()
-  rmSync(dir, { recursive: true, force: true })
+  const open = (url: string) =>
+    new Promise<void>((resolve, reject) =>
+      execFile(process.execPath.includes('electron') ? 'node' : process.execPath, [script, url], { env: { ...process.env, CLAUDE_IDE_SOCKET: socket } }, error => (error ? reject(error) : resolve())),
+    )
+  await open('http://localhost:5173/')
   expect(got.join('')).toMatch(/^POST \/dev\/open/)
   expect(got.join('')).toContain('{"url":"http://localhost:5173/"}')
+  // Where a server says it listens on every address of this computer: this computer, as localhost.
+  await open('http://0.0.0.0:8000/docs')
+  expect(got.join('')).toContain('{"url":"http://localhost:8000/docs"}')
+  server.close()
+  rmSync(dir, { recursive: true, force: true })
 })
 
 test('only a web address opens, written out again so it never reads as an option', async () => {
   for (const url of ['file:///etc/passwd', 'x-apple.systempreferences:', '-a Calculator', '--args', 'javascript:alert(1)', 'nope']) expect(webAddress(url), url).toBe(null)
   expect(webAddress('https://example.com/login')).toBe('https://example.com/login')
   expect(webAddress('HTTP://Example.com')).toBe('http://example.com/')
+  expect(webAddress('http://0.0.0.0:8000/a?b=1#c')).toBe('http://localhost:8000/a?b=1#c')
+  expect(webAddress('http://[::]:8000')).toBe('http://localhost:8000/')
+  expect(webAddress('http://[::1]:8000/')).toBe('http://[::1]:8000/')
 
   // The script, with an `open` of its own on PATH that notes what it was asked to open.
   const dir = mkdtempSync(join(tmpdir(), 'sb-open-'))

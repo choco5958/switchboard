@@ -10,6 +10,15 @@ describe('linkTarget', () => {
     expect(linkTarget('http://192.168.0.7:3000/')).toEqual({ url: 'http://192.168.0.7:3000/', local: false })
   })
 
+  it('opens where a server says it listens on every address as localhost, in the in-app browser', () => {
+    expect(linkTarget('http://0.0.0.0:8000/')).toEqual({ url: 'http://localhost:8000/', local: true })
+    expect(linkTarget('http://0.0.0.0:3000/docs?x=1#top')).toEqual({ url: 'http://localhost:3000/docs?x=1#top', local: true })
+    expect(linkTarget('http://[::]:8000/')).toEqual({ url: 'http://localhost:8000/', local: true })
+    // Not that address: a name that starts with it, another network's address.
+    expect(linkTarget('http://0.0.0.0.example.com/')).toEqual({ url: 'http://0.0.0.0.example.com/', local: false })
+    expect(linkTarget('http://10.0.0.0:3000/')).toEqual({ url: 'http://10.0.0.0:3000/', local: false })
+  })
+
   it('opens nothing but a web address', () => {
     for (const raw of ['file:///etc/hosts', 'javascript:alert(1)', 'vscode://file/x', 'mailto:a@example.com', '-a Calculator', 'README.md', '']) expect(linkTarget(raw), raw).toBeNull()
   })

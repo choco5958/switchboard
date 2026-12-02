@@ -38,6 +38,20 @@ test('a url without a scheme gets http', () => {
   expect(normalizeUrl('https://a.test')).toBe('https://a.test')
 })
 
+test('an address a server listens on (0.0.0.0, [::]) is kept as localhost', () => {
+  expect(normalizeUrl('0.0.0.0:3000')).toBe('http://localhost:3000')
+  expect(normalizeUrl('http://0.0.0.0:8000/docs?x=1')).toBe('http://localhost:8000/docs?x=1')
+  expect(normalizeUrl('HTTP://[::]:8000/')).toBe('HTTP://localhost:8000/')
+  expect(normalizeUrl('https://0.0.0.0')).toBe('https://localhost')
+  for (const url of ['http://0.0.0.0.example.com/', 'http://10.0.0.0:3000', 'http://example.com/?to=http://0.0.0.0:1', 'http://[::1]:3000']) expect(normalizeUrl(url), url).toBe(url)
+  // The server a session opens by the address it printed is the one registered as localhost.
+  const one = makeTarget({ ...draft(), url: 'http://localhost:3000' }, 't1')
+  const plan = planOpen([one], { url: 'http://0.0.0.0:3000/admin' }, 'n')
+  expect(plan).toMatchObject({ url: 'http://localhost:3000/admin', created: false, errors: [] })
+  expect(plan.target?.id).toBe('t1')
+  expect(makeTarget({ ...draft(), url: '0.0.0.0:4000' }, 't2')).toMatchObject({ url: 'http://localhost:4000', port: 4000 })
+})
+
 test('a complete draft is valid; each missing field has its own message', () => {
   expect(validateTarget(draft())).toEqual([])
   const errors = validateTarget(draft({ name: ' ', repo: '', command: '', url: '' }))

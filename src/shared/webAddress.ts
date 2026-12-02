@@ -5,13 +5,25 @@
 // Only a web address opens: open and xdg-open would take another scheme to whatever app owns it
 // (or a file), and a word that starts with '-' as an option of their own. The address the
 // browser gets is the one URL wrote out again, which always starts with its scheme.
+// A server that takes connections on every address of this computer says so as 0.0.0.0 or [::]
+// ("Listening on http://0.0.0.0:8000"). That is where it listens and no place to go: WebKit, so
+// the in-app browser and Safari, refuses it, and Windows cannot connect to it. It opens as
+// localhost, which reaches the server over IPv4 and IPv6 alike.
 export function webAddress(raw: string): string | null {
   try {
     const url = new URL(raw)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (url.hostname === '0.0.0.0' || url.hostname === '[::]') url.hostname = 'localhost'
+    return url.href
   } catch {
     return null
   }
+}
+
+// The same change for an address that otherwise stays as it was written (the in-app browser's
+// field, a dev server's entry).
+export function ownHost(address: string): string {
+  return address.replace(/^(https?:\/\/)(?:0\.0\.0\.0|\[::\])(?=[:/?#]|$)/i, '$1localhost')
 }
 
 // An address on this computer, which opens in the in-app browser.

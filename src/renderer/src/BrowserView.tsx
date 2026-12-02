@@ -18,6 +18,7 @@ import { commentStatusLabel, commentStatusSlug, t, type Key } from '../../shared
 import { composing } from './ime'
 import { Badge, Button, Card, Chip, EmptyState, IconButton, Input, Select, cx } from './ui'
 import { consoleEntry, logText, pushEntry, type PageLogEntry } from '../../shared/pageLog'
+import { ownHost } from '../../shared/webAddress'
 import { DIALOG_GUARD_MS, FILE_NOTE, dialogNote, fileAskedScript, fillScript, isLocalUrl, navigatedTo, pointScript, refRevision, refusal, snapshotScript, snapshotText, type Snapshot } from './agentBrowser'
 import type { PageSurface, SurfaceEvents } from './pageSurface'
 import { PageView } from './PageView'
@@ -167,7 +168,7 @@ export function BrowserView({
   }, [page, loadComments])
 
   const load = (raw: string) => {
-    const url = /^https?:\/\//.test(raw) ? raw : `http://${raw}`
+    const url = ownHost(/^https?:\/\//.test(raw) ? raw : `http://${raw}`)
     // loadURL throws until the first dom-ready (a dev server that was down at
     // start leaves an error page, which still counts); before that the first
     // load is still under way, so the address goes to the src it loads.
@@ -351,7 +352,8 @@ export function BrowserView({
       if (!wv) throw new Error('the browser is not ready')
       if (commentingRef.current) throw new Error('the person is leaving screen comments in this browser now; try again later')
       if (action === 'navigate') {
-        const url = String(args.url ?? '')
+        // A session passes on what its server printed, "http://0.0.0.0:3000" too.
+        const url = ownHost(String(args.url ?? ''))
         if (!local(url)) throw new Error(`only pages on ${allowed()} can be opened`)
         const stopped = new Promise<void>(resolve => {
           const off = wv.on({

@@ -1,6 +1,7 @@
 // Dev-server targets of the debugging page. Pure helpers shared by the main
 // process (which runs them) and the renderer (which edits the list).
 import { t } from './i18n/index.ts'
+import { ownHost } from './webAddress.ts'
 
 export type DevTarget = {
   id: string
@@ -29,7 +30,7 @@ export function portOf(url: string): number | null {
 
 export function normalizeUrl(url: string): string {
   const trimmed = url.trim()
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
+  return ownHost(/^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
 }
 
 // The command runs in a shell (`sh -l -c`) and a session can name it (open_in_ide). A newline
