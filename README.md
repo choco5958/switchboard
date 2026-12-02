@@ -105,6 +105,7 @@ Jump to any session, task or decision question. Gather projects into groups and 
 
 #### Fix what you see
 - Register a dev server, start it and open it in the in-app browser. Local addresses a CLI opens in an app terminal open there too.
+- An address a server prints for listening on every address of this computer, such as `http://0.0.0.0:8000` or `http://[::]:8000`, opens as `localhost` in the in-app browser. This holds for an address pressed in a terminal, one a session opens and one typed in the address field.
 - Sessions read, click and type in local pages with the `browser_*` tools. By default they reach only this computer's addresses; allow private network addresses in Settings > Permissions and access.
 - Sessions choose a select's option by its name and set date, time, color and slider fields. A reading of the page shows each field's value, a select's choice and options, and whether a checkbox is checked. The value of a password field is never read.
 - When a session's click makes the page ask for a file, no file dialog opens. The session is told, and asks you to choose the file.
