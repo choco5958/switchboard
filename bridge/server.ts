@@ -16,6 +16,7 @@ import { APP_HEADER, PROVE_PATH, SESSION_HEADER, bridgeProof, curlConfigFile, en
 import type { Activity } from '../src/shared/stall.ts'
 import { limitedUntil } from '../src/shared/limit.ts'
 import { maskSecrets } from '../src/shared/pageLog.ts'
+import { cut } from '../src/shared/text.ts'
 import {
   CHAIN_WINDOW_MS,
   DELEGATION_MAX,
@@ -1839,7 +1840,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       changed('questions')
       const posted = db.prepare('select * from questions where id = ?').get(id) as QuestionRow
       telegram.posted(posted)
-      if (away()) void notifyPhones({ title: say('mobile.push.question', { project: posted.project }), body: maskSecrets(posted.question).slice(0, 160), tag: `q${id}`, tab: 'decisions' })
+      if (away()) void notifyPhones({ title: say('mobile.push.question', { project: posted.project }), body: cut(maskSecrets(posted.question), 160), tag: `q${id}`, tab: 'decisions' })
       return send(res, 200, { id })
     }
 

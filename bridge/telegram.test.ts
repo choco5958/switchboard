@@ -310,6 +310,35 @@ test('a poll whose connection went silent is given up, and the next one is heard
   assert.ok(said.some(text => text.startsWith('telegram poll:')), said.join('\n'))
 })
 
+// Telegram refuses a message whole when a text in it ends on half of a character written as two
+// UTF-16 units ("strings must be encoded in UTF-8"), or when it is longer than 4096.
+test('a long text is cut between characters, and a question stays within what Telegram takes', () => {
+  // Written as UTF-8 and read back, half a character comes out as another one.
+  const rocket = '🚀'
+  const q = {
+    id: 7, session_id: 's', project: 'shop', task_title: '', recommend: '', status: 'pending',
+    question: `${'q'.repeat(1498)}${rocket} tail`,
+    body: `${'b'.repeat(798)}${rocket} tail`,
+    options: JSON.stringify([{ key: 'a', label: `${'l'.repeat(55)}${rocket} tail` }]),
+  }
+  const asked = questionMessage(q, 'ko')
+  assert.equal(Buffer.from(asked.text).toString(), asked.text)
+  assert.ok(asked.text.includes(`${'q'.repeat(1498)}…\n\n${'b'.repeat(798)}…`))
+  assert.equal(asked.keyboard[0]![0]!.text, `(a) ${'l'.repeat(55)}`)
+  assert.equal(questionMessage({ ...q, question: `${'q'.repeat(1497)}${rocket} tail` }, 'ko').text.includes(`${'q'.repeat(1497)}${rocket}…`), true)
+
+  const a = { id: 7, project: 'p', tool: 'Write', summary: `${'x'.repeat(2998)}${rocket} tail`, cwd: '', reason: '', status: 'pending' }
+  const permission = approvalMessage(a, 'ko')
+  assert.equal(Buffer.from(permission.text).toString(), permission.text)
+  assert.ok(permission.text.includes(`${'x'.repeat(2998)}…`))
+
+  const labels = ['a', 'b', 'c', 'd', 'e', 'f'].map(key => ({ key, label: `${key}${'가'.repeat(400)}` }))
+  const long = questionMessage({ ...q, question: 'q'.repeat(1500), body: 'b'.repeat(800), options: JSON.stringify(labels) }, 'ko')
+  assert.equal(long.text.length, 4096)
+  assert.ok(long.text.endsWith('…'))
+  assert.equal(long.keyboard.length, 7)
+})
+
 test('a command with characters that hide or reorder text shows them, and is allowed elsewhere only', () => {
   const a = { id: 7, project: 'p', tool: 'Bash', summary: 'echo safe‮# txt.exe', cwd: '', reason: '', status: 'pending' }
   assert.equal(hasHidden(a.summary), true)

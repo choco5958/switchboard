@@ -10,6 +10,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { maskSecrets } from '../src/shared/pageLog.ts'
+import { cut } from '../src/shared/text.ts'
 import { tIn, type Lang } from '../src/shared/i18n/index.ts'
 
 export const TELEGRAM_API = 'https://api.telegram.org'
@@ -96,7 +97,7 @@ export function approvalMessage(a: TelegramApproval, lang: Lang): { text: string
     tIn(lang, 'telegram.approvalTool', { tool: a.tool }),
     a.cwd ? tIn(lang, 'telegram.approvalCwd', { cwd: a.cwd }) : '',
     '',
-    showHidden(a.summary.length > SUMMARY_SHOWN ? `${a.summary.slice(0, SUMMARY_SHOWN - 1)}…` : a.summary),
+    showHidden(a.summary.length > SUMMARY_SHOWN ? `${cut(a.summary, SUMMARY_SHOWN - 1)}…` : a.summary),
     a.reason ? `\n${a.reason}` : '',
     here ? '' : `\n${tIn(lang, 'telegram.allowElsewhere')}`,
     `\n${tIn(lang, 'telegram.approvalHowTo')}`,
@@ -126,18 +127,22 @@ function options(q: TelegramQuestion): { key: string; label: string }[] {
   }
 }
 
-// The message a question goes out as, and its buttons: one per option, then hold.
+// The message a question goes out as, and its buttons: one per option, then hold. Telegram
+// refuses a message past MESSAGE_MAX whole, and the question would never arrive: long option
+// labels lose their end instead, and the buttons still answer.
+const MESSAGE_MAX = 4096
 export function questionMessage(q: TelegramQuestion, lang: Lang): { text: string; keyboard: { text: string; callback_data: string }[][] } {
   const opts = options(q)
-  const lines = [`[${q.task_title || q.project}] Q${q.id}`, q.question.length > 1500 ? `${q.question.slice(0, 1499)}…` : q.question]
-  if (q.body) lines.push('', q.body.length > 800 ? `${q.body.slice(0, 799)}…` : q.body)
+  const lines = [`[${q.task_title || q.project}] Q${q.id}`, q.question.length > 1500 ? `${cut(q.question, 1499)}…` : q.question]
+  if (q.body) lines.push('', q.body.length > 800 ? `${cut(q.body, 799)}…` : q.body)
   if (opts.length > 0) lines.push('')
   for (const o of opts) lines.push(`(${o.key}) ${o.label}${o.key === q.recommend ? ` ${tIn(lang, 'telegram.recommended')}` : ''}`)
   lines.push('', tIn(lang, 'telegram.howTo'))
   // A key Telegram's 64-byte callback cannot carry is answered by reply instead.
-  const keyboard = opts.filter(o => /^[A-Za-z0-9]{1,8}$/.test(o.key)).map(o => [{ text: `(${o.key}) ${o.label}`.slice(0, 60), callback_data: `a:${q.id}:${o.key}` }])
+  const keyboard = opts.filter(o => /^[A-Za-z0-9]{1,8}$/.test(o.key)).map(o => [{ text: cut(`(${o.key}) ${o.label}`, 60), callback_data: `a:${q.id}:${o.key}` }])
   keyboard.push([{ text: tIn(lang, 'telegram.hold'), callback_data: `h:${q.id}` }])
-  return { text: maskSecrets(lines.join('\n')), keyboard }
+  const text = maskSecrets(lines.join('\n'))
+  return { text: text.length > MESSAGE_MAX ? `${cut(text, MESSAGE_MAX - 1)}…` : text, keyboard }
 }
 
 // What the person typed in reply: an option key first ("a", "(a) 이유") picks it; the rest is the memo.
@@ -204,7 +209,7 @@ export function createTelegram(deps: TelegramDeps) {
 
   const approvalClosedText = (a: TelegramApproval, decision: string, where: 'telegram' | 'elsewhere', note = '') =>
     maskSecrets(
-      [tIn(deps.lang(), 'telegram.approvalHead', { project: a.project, id: a.id }), tIn(deps.lang(), 'telegram.approvalTool', { tool: a.tool }), '', showHidden(a.summary.slice(0, 1500)), '',
+      [tIn(deps.lang(), 'telegram.approvalHead', { project: a.project, id: a.id }), tIn(deps.lang(), 'telegram.approvalTool', { tool: a.tool }), '', showHidden(cut(a.summary, 1500)), '',
         decision === 'deny' && note
           ? say('telegram.approvalDone.denyNote', { note })
           : say(`telegram.approvalDone.${decision === 'allow' ? 'allow' : decision === 'deny' ? 'deny' : decision === 'terminal' ? 'terminal' : 'expired'}` as 'telegram.approvalDone.allow'),
@@ -263,7 +268,7 @@ export function createTelegram(deps: TelegramDeps) {
           return
         }
         const note = message.text.trim()
-        const shown = note.length > NOTE_SHOWN ? `${note.slice(0, NOTE_SHOWN - 1)}…` : note
+        const shown = note.length > NOTE_SHOWN ? `${cut(note, NOTE_SHOWN - 1)}…` : note
         await call('editMessageText', { chat_id: chat(), message_id: message.reply_to_message.message_id, text: approvalClosedText(a, 'deny', 'telegram', shown) })
         return
       }
