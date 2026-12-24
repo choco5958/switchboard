@@ -171,6 +171,26 @@ function shareClaudeState(p: AccountPaths, home: string): void {
   }
 }
 
+// Claude Code makes a plugins folder in every home it starts in. An account that ran before the
+// default home's plugins were shared has its own, with nothing installed in it, and prepareHome
+// leaves a folder that is there: that one is set aside (plugins.own), for the link to take its
+// place. One that lists plugins (the account installed its own) stays. Never throws.
+export function setAsideOwnPlugins(home: string): void {
+  const own = join(home, 'plugins')
+  const aside = join(home, 'plugins.own')
+  try {
+    if (!lstatSync(own).isDirectory() || existsSync(aside)) return
+    const list = join(own, 'installed_plugins.json')
+    if (existsSync(list)) {
+      const installed = JSON.parse(readFileSync(list, 'utf8')) as { plugins?: unknown }
+      if (!isObject(installed) || !isObject(installed.plugins) || Object.keys(installed.plugins).length > 0) return
+    }
+    renameSync(own, aside)
+  } catch {
+    // no folder of its own, or one that cannot be read or moved now: it stays
+  }
+}
+
 // Whether the account signed in, by files that only a login writes. Account 1 is the person's
 // own login, taken as signed in.
 export function signedIn(p: AccountPaths, agent: string, id: number): boolean {
@@ -259,6 +279,7 @@ export function envOf(p: AccountPaths, spec: AccountSpec, id: number): Record<st
   if (id === 1) return {}
   const base = defaultBase(p, spec.agent)
   const home = homeOf(p, spec.agent, id)
+  if (spec.agent === 'claude' && spec.shared.includes('plugins')) setAsideOwnPlugins(home)
   prepareHome(spec, base, home)
   if (spec.agent === 'claude') shareClaudeState(p, home)
   return spec.env(home, base)

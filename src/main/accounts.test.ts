@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { accountList, accountOrder, accountSpec, activeOf, limitsOf, nextAccountId, pickAccount } from '../shared/accounts'
-import { accountRows, accountUsageOf, claudeStateText, defaultBase, freeAccount, homeOf, keptRun, markLimit, prepareHome, readLimits, runAccount, sameLogin, type AccountPaths } from './accounts'
+import { accountRows, accountUsageOf, claudeStateText, defaultBase, envOf, freeAccount, homeOf, keptRun, markLimit, prepareHome, readLimits, runAccount, sameLogin, type AccountPaths } from './accounts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -96,6 +96,63 @@ describe('an account home', () => {
     prepareHome(spec, base, home)
     expect(lstatSync(join(home, 'sessions')).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(home, 'sessions', 'own.jsonl'), 'utf8')).toBe('x')
+  })
+})
+
+describe('the plugins folder of a Claude account', () => {
+  const made = () => {
+    const p = paths()
+    const base = join(p.home, '.claude')
+    const home = homeOf(p, 'claude', 2)
+    mkdirSync(join(base, 'plugins', 'cache', 'market', 'tool'), { recursive: true })
+    writeFileSync(join(base, 'plugins', 'installed_plugins.json'), '{"version":2,"plugins":{"tool@market":[{"scope":"user"}]}}')
+    keep(p, { claude: [{ id: 2, name: '' }] })
+    return { p, base, home }
+  }
+  const run = (p: AccountPaths) => envOf(p, accountSpec('claude')!, 2)
+
+  it('is the default home’s, so an account has the plugins installed there', () => {
+    const { p, base, home } = made()
+    expect(run(p)).toEqual({ CLAUDE_CONFIG_DIR: home })
+    expect(readlinkSync(join(home, 'plugins'))).toBe(join(base, 'plugins'))
+    expect(existsSync(join(home, 'plugins', 'cache', 'market', 'tool'))).toBe(true)
+    expect(existsSync(join(home, 'plugins.own'))).toBe(false)
+  })
+
+  it('takes the place of the empty one Claude Code made before plugins were shared', () => {
+    for (const list of ['{"version":2,"plugins":{}}', null]) {
+      const { p, base, home } = made()
+      mkdirSync(join(home, 'plugins', 'store'), { recursive: true })
+      if (list !== null) writeFileSync(join(home, 'plugins', 'installed_plugins.json'), list)
+      run(p)
+      expect(readlinkSync(join(home, 'plugins'))).toBe(join(base, 'plugins'))
+      // Set aside, not removed.
+      expect(existsSync(join(home, 'plugins.own', 'store'))).toBe(true)
+      // The next start leaves both as they are.
+      run(p)
+      expect(readlinkSync(join(home, 'plugins'))).toBe(join(base, 'plugins'))
+      expect(existsSync(join(home, 'plugins.own', 'store'))).toBe(true)
+    }
+  })
+
+  it('stays the account’s own when the account installed plugins there, or its list cannot be read', () => {
+    for (const list of ['{"version":2,"plugins":{"mine@market":[{"scope":"user"}]}}', '{"version":2', '[]']) {
+      const { p, home } = made()
+      mkdirSync(join(home, 'plugins'), { recursive: true })
+      writeFileSync(join(home, 'plugins', 'installed_plugins.json'), list)
+      run(p)
+      expect(lstatSync(join(home, 'plugins')).isSymbolicLink(), list).toBe(false)
+      expect(readFileSync(join(home, 'plugins', 'installed_plugins.json'), 'utf8')).toBe(list)
+      expect(existsSync(join(home, 'plugins.own'))).toBe(false)
+    }
+  })
+
+  it('leaves an own folder where one was set aside before', () => {
+    const { p, home } = made()
+    mkdirSync(join(home, 'plugins.own'), { recursive: true })
+    mkdirSync(join(home, 'plugins'), { recursive: true })
+    run(p)
+    expect(lstatSync(join(home, 'plugins')).isSymbolicLink()).toBe(false)
   })
 })
 

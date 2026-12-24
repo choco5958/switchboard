@@ -31,7 +31,7 @@ export const ACCOUNT_SPECS: AccountSpec[] = [
     agent: 'claude',
     env: home => ({ CLAUDE_CONFIG_DIR: home }),
     login: ['claude', 'auth', 'login'],
-    shared: ['projects', 'todos', 'file-history', 'plans', 'shell-snapshots', 'session-env', 'paste-cache', 'tasks', 'transcripts', 'agents', 'commands', 'skills', 'rules'],
+    shared: ['projects', 'todos', 'file-history', 'plans', 'shell-snapshots', 'session-env', 'paste-cache', 'tasks', 'transcripts', 'agents', 'commands', 'skills', 'rules', 'plugins'],
     copied: ['settings.json', 'CLAUDE.md'],
     signedIn: [],
   },

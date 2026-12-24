@@ -2,7 +2,8 @@
 // CLI: a turn on the default account, then the CLI started the way the app starts it on account 2
 // (src/main/accounts.ts: the account's home, made ready from the default one, and its env), going
 // on with that conversation. A model server of this script's own stands in for every account, so
-// no sign-in is needed, and tells whether the second turn carried the first one.
+// no sign-in is needed, and tells whether the second turn carried the first one. Claude Code: an
+// account also has the plugins installed on the default one.
 //
 //   npx -y jiti@2.6.1 scripts/account-check.ts <claude|codex|gemini|qwen|copilot> [--limit] [command...]
 //
@@ -10,11 +11,12 @@
 //
 // The command defaults to the CLI's npm package installed globally, or else its name on PATH. Everything lives in a temporary folder.
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import * as pty from 'node-pty'
 import { accountSpec } from '../src/shared/accounts'
 import { EXIT_PRESS_MS, EXIT_PRESSES, screenLimited } from '../src/main/accountRotate'
@@ -24,6 +26,9 @@ import { testHome, until, type Env } from './tauri-smoke.ts'
 
 const FIRST = 'remember the word pumpkin'
 const SECOND = 'which word was it'
+// What the command of the plugin installed on the default account puts in a prompt.
+const PLUGIN_WORD = 'say the word zucchini'
+const PLUGIN_MARKET = 'https://plugins.invalid/market.git'
 
 // Answers every request with text, and keeps what each one sent.
 // `limited`: every turn is refused as the plan's limit would refuse it, in the CLI's own wire.
@@ -122,6 +127,10 @@ type Spec = {
   account?: (at: At) => void
   first: string[]
   again: string[]
+  // A plugin installed on the default account with the CLI's own commands (`install`; `installed`
+  // runs after them), and a turn that reaches the model with PLUGIN_WORD only on an account that
+  // has that plugin.
+  plugin?: { install: (at: At) => string[][]; installed: (at: At) => void; turn: string[] }
 }
 
 const SPECS: Record<string, Spec> = {
@@ -131,6 +140,33 @@ const SPECS: Record<string, Spec> = {
     env: at => ({ ANTHROPIC_API_KEY: 'test', ANTHROPIC_BASE_URL: at.model, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' }),
     first: ['-p', FIRST],
     again: ['-p', '--continue', SECOND],
+    plugin: {
+      install: at => {
+        // A marketplace in a git repository, as one on GitHub is: Claude Code clones it and copies
+        // the plugin into the home's plugins folder. Its address leads to this folder by git's own
+        // redirect, kept in the temporary home.
+        const market = join(at.home, 'market')
+        write(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'check-market', owner: { name: 'check' }, plugins: [{ name: 'check', source: './check', description: 'account check' }] }))
+        write(join(market, 'check', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'check', version: '1.0.0', description: 'account check' }))
+        write(join(market, 'check', 'commands', 'word.md'), `---\ndescription: account check\n---\n${PLUGIN_WORD}\n`)
+        const git = (...args: string[]) => {
+          const done = spawnSync('git', args, { cwd: market, env: { ...process.env, HOME: at.home, USERPROFILE: at.home, XDG_CONFIG_HOME: join(at.home, '.config') }, encoding: 'utf8' })
+          if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.stderr || done.error?.message}`)
+        }
+        git('init', '-q')
+        git('add', '-A')
+        git('-c', 'user.name=check', '-c', 'user.email=check@example.com', 'commit', '-q', '-m', 'check')
+        git('config', '--global', `url.${pathToFileURL(market).href}.insteadOf`, PLUGIN_MARKET)
+        return [
+          ['plugin', 'marketplace', 'add', PLUGIN_MARKET],
+          ['plugin', 'install', 'check@check-market'],
+        ]
+      },
+      // Without the redirect the marketplace cannot be reached again: an account has the plugin
+      // only when it uses the default home's copy.
+      installed: at => rmSync(join(at.home, '.gitconfig'), { force: true }),
+      turn: ['-p', '/check:word'],
+    },
   },
   codex: {
     npm: '@openai/codex',
@@ -286,6 +322,21 @@ async function main(): Promise<number> {
     if (!later.some(b => b.includes(SECOND))) throw new Error('the model never saw the turn on account 2')
     if (!later.some(b => b.includes(SECOND) && b.includes(FIRST))) throw new Error('the turn on account 2 did not carry the conversation of the default account')
     console.log(`ok: account 2 (${Object.keys(accountEnv).join(', ')}) went on with the conversation started on the default account`)
+    if (spec.plugin && !process.env.ACCOUNT_CHECK_UNSHARED) {
+      // Account 3 ran before plugins were shared: the CLI made a plugins folder of its own there.
+      const before = { ...account, shared: account.shared.filter(rel => rel !== 'plugins') }
+      if (!(await run(spec.first, envOf(paths, before, 3)))) throw new Error('a turn on account 3, before the plugin, failed')
+      for (const args of spec.plugin.install(at)) if (!(await run(args, {}))) throw new Error(`installing the plugin on the default account failed (${args.slice(0, 3).join(' ')})`)
+      spec.plugin.installed(at)
+      for (const id of [2, 3]) {
+        const asked = model.bodies.length
+        // The account's home is made ready at each start, as the app does it.
+        const done = await run(spec.plugin.turn, envOf(paths, account, id))
+        if (!model.bodies.slice(asked).some(b => b.includes(PLUGIN_WORD))) throw new Error(`account ${id} does not have the plugin installed on the default account`)
+        if (!done) throw new Error(`the turn with the plugin, on account ${id}, failed`)
+      }
+      console.log('ok: accounts 2 and 3 have the plugin installed on the default account')
+    }
     ok = true
   } catch (error) {
     console.log(`FAILED: ${(error as Error).message}`)
