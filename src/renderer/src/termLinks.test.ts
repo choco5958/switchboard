@@ -41,6 +41,17 @@ describe('LINK_PATTERN', () => {
     expect(found('https://example.com/문서/시작하기#설치。')).toEqual(['https://example.com/문서/시작하기#설치'])
   })
 
+  it('keeps brackets that close inside the address, and leaves out one that only closes', () => {
+    expect(found('see https://en.wikipedia.org/wiki/Rust_(programming_language) for more')).toEqual(['https://en.wikipedia.org/wiki/Rust_(programming_language)'])
+    expect(found('(https://en.wikipedia.org/wiki/Rust_(programming_language)).')).toEqual(['https://en.wikipedia.org/wiki/Rust_(programming_language)'])
+    expect(found('[docs](https://learn.example.com/api/system.string.format(v=vs.110)#remarks), [a](http://localhost:3000/a)')).toEqual(['https://learn.example.com/api/system.string.format(v=vs.110)#remarks', 'http://localhost:3000/a'])
+    expect(found('http://localhost:8080/x_(a)_(b)/y() and http://localhost:8080/f(a,b) end')).toEqual(['http://localhost:8080/x_(a)_(b)/y()', 'http://localhost:8080/f(a,b)'])
+    expect(linkTarget('https://en.wikipedia.org/wiki/Rust_(programming_language)')).toEqual({ url: 'https://en.wikipedia.org/wiki/Rust_(programming_language)', local: false })
+    // Not part of the address: a bracket left open, a note of the sentence right after it.
+    expect(found('fetch(http://localhost:3000/api) and http://localhost:3000/a(b and http://localhost:3000/a(b c)')).toEqual(['http://localhost:3000/api', 'http://localhost:3000/a', 'http://localhost:3000/a'])
+    expect(found('http://localhost:3000(로컬)에서 http://localhost:3000/login(로그인 화면)으로')).toEqual(['http://localhost:3000', 'http://localhost:3000/login'])
+  })
+
   it('reads an ASCII address as xterm does', () => {
     expect(found('plain http://localhost:5173/app?x=1, then (https://github.com/a/b/pull/1).')).toEqual(['http://localhost:5173/app?x=1', 'https://github.com/a/b/pull/1'])
     expect(found('http://[::1]:3000/ HTTPS://EXAMPLE.COM/A_b-c~d/ http://user:pw@host:8080/x;y=1!')).toEqual(['http://[::1]:3000/', 'HTTPS://EXAMPLE.COM/A_b-c~d/', 'http://user:pw@host:8080/x;y=1'])

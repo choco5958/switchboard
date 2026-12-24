@@ -17,7 +17,11 @@ const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent)
 const MARK = String.raw`[#$%&+,\-./:;=?@\[\]_~]`
 // Not the marks around an address: dashes and quotes, box lines, CJK and full-width punctuation.
 const WIDE = String.raw`[^\x00-\x7f\s\u2000-\u206f\u2500-\u259f\u3000-\u303f\uff00-\uffef]`
-export const LINK_PATTERN = new RegExp(String.raw`(?:https?|HTTPS?)://(?:[A-Za-z0-9]|${MARK}${WIDE}*)*(?:[A-Za-z0-9]|${MARK}${WIDE}+|[#$%&+\-/;=@_])`)
+// Brackets that close inside the address are part of it (".../wiki/Rust_(programming_language)");
+// one that only closes is the sentence's ("(see https://example.com/a)"). ASCII only between them,
+// so that a note after an address with no space ("http://localhost:3000(로컬)") stays out.
+const GROUP = String.raw`\((?:[A-Za-z0-9]|${MARK})*\)`
+export const LINK_PATTERN = new RegExp(String.raw`(?:https?|HTTPS?)://(?:[A-Za-z0-9]|${MARK}${WIDE}*|${GROUP})*(?:[A-Za-z0-9]|${MARK}${WIDE}+|[#$%&+\-/;=@_]|${GROUP})`)
 
 // Where a link's address opens; null for anything but a web address (file:, javascript:, a word).
 export function linkTarget(raw: string): { url: string; local: boolean } | null {
