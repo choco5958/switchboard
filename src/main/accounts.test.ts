@@ -99,6 +99,18 @@ describe('an account home', () => {
   })
 })
 
+describe('the plugins folder of a Codex account', () => {
+  it('is the default home’s, so an account has the plugins installed there', () => {
+    const p = paths()
+    const base = join(p.home, '.codex')
+    const home = homeOf(p, 'codex', 2)
+    mkdirSync(join(base, 'plugins', 'cache', 'market', 'tool', '1.0.0'), { recursive: true })
+    expect(envOf(p, accountSpec('codex')!, 2)).toEqual({ CODEX_HOME: home })
+    expect(readlinkSync(join(home, 'plugins'))).toBe(join(base, 'plugins'))
+    expect(existsSync(join(home, 'plugins', 'cache', 'market', 'tool', '1.0.0'))).toBe(true)
+  })
+})
+
 describe('the plugins folder of a Claude account', () => {
   const made = () => {
     const p = paths()

@@ -39,7 +39,7 @@ export const ACCOUNT_SPECS: AccountSpec[] = [
     agent: 'codex',
     env: home => ({ CODEX_HOME: home }),
     login: ['codex', 'login'],
-    shared: ['sessions', 'archived_sessions', 'prompts', 'skills', 'rules'],
+    shared: ['sessions', 'archived_sessions', 'prompts', 'skills', 'rules', 'plugins'],
     copied: ['config.toml', 'AGENTS.md'],
     signedIn: ['auth.json'],
   },

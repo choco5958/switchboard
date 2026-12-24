@@ -2,8 +2,8 @@
 // CLI: a turn on the default account, then the CLI started the way the app starts it on account 2
 // (src/main/accounts.ts: the account's home, made ready from the default one, and its env), going
 // on with that conversation. A model server of this script's own stands in for every account, so
-// no sign-in is needed, and tells whether the second turn carried the first one. Claude Code: an
-// account also has the plugins installed on the default one.
+// no sign-in is needed, and tells whether the second turn carried the first one. Claude Code and
+// Codex: an account also has the plugins installed on the default one.
 //
 //   npx -y jiti@2.6.1 scripts/account-check.ts <claude|codex|gemini|qwen|copilot> [--limit] [command...]
 //
@@ -127,10 +127,28 @@ type Spec = {
   account?: (at: At) => void
   first: string[]
   again: string[]
-  // A plugin installed on the default account with the CLI's own commands (`install`; `installed`
-  // runs after them), and a turn that reaches the model with PLUGIN_WORD only on an account that
-  // has that plugin.
-  plugin?: { install: (at: At) => string[][]; installed: (at: At) => void; turn: string[] }
+  // A plugin installed on the default account with the CLI's own commands (`install`) from a
+  // marketplace of these `files`, and a turn that reaches the model with PLUGIN_WORD only on an
+  // account that has that plugin.
+  plugin?: { files: Record<string, string>; install: string[][]; turn: string[] }
+}
+
+// A marketplace in a git repository, as one on GitHub is: the CLI clones it and copies the plugin
+// into the home's plugins folder. PLUGIN_MARKET leads to it by git's own redirect, kept in the
+// temporary home. `gone` takes the redirect away: the marketplace cannot be reached again, so an
+// account has the plugin only when it uses the default home's copy.
+function pluginMarket(at: At, files: Record<string, string>): { gone: () => void } {
+  const market = join(at.home, 'market')
+  for (const [rel, content] of Object.entries(files)) write(join(market, rel), content)
+  const git = (...args: string[]) => {
+    const done = spawnSync('git', args, { cwd: market, env: { ...process.env, HOME: at.home, USERPROFILE: at.home, XDG_CONFIG_HOME: join(at.home, '.config') }, encoding: 'utf8' })
+    if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.stderr || done.error?.message}`)
+  }
+  git('init', '-q')
+  git('add', '-A')
+  git('-c', 'user.name=check', '-c', 'user.email=check@example.com', 'commit', '-q', '-m', 'check')
+  git('config', '--global', `url.${pathToFileURL(market).href}.insteadOf`, PLUGIN_MARKET)
+  return { gone: () => rmSync(join(at.home, '.gitconfig'), { force: true }) }
 }
 
 const SPECS: Record<string, Spec> = {
@@ -141,30 +159,15 @@ const SPECS: Record<string, Spec> = {
     first: ['-p', FIRST],
     again: ['-p', '--continue', SECOND],
     plugin: {
-      install: at => {
-        // A marketplace in a git repository, as one on GitHub is: Claude Code clones it and copies
-        // the plugin into the home's plugins folder. Its address leads to this folder by git's own
-        // redirect, kept in the temporary home.
-        const market = join(at.home, 'market')
-        write(join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'check-market', owner: { name: 'check' }, plugins: [{ name: 'check', source: './check', description: 'account check' }] }))
-        write(join(market, 'check', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'check', version: '1.0.0', description: 'account check' }))
-        write(join(market, 'check', 'commands', 'word.md'), `---\ndescription: account check\n---\n${PLUGIN_WORD}\n`)
-        const git = (...args: string[]) => {
-          const done = spawnSync('git', args, { cwd: market, env: { ...process.env, HOME: at.home, USERPROFILE: at.home, XDG_CONFIG_HOME: join(at.home, '.config') }, encoding: 'utf8' })
-          if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.stderr || done.error?.message}`)
-        }
-        git('init', '-q')
-        git('add', '-A')
-        git('-c', 'user.name=check', '-c', 'user.email=check@example.com', 'commit', '-q', '-m', 'check')
-        git('config', '--global', `url.${pathToFileURL(market).href}.insteadOf`, PLUGIN_MARKET)
-        return [
-          ['plugin', 'marketplace', 'add', PLUGIN_MARKET],
-          ['plugin', 'install', 'check@check-market'],
-        ]
+      files: {
+        '.claude-plugin/marketplace.json': JSON.stringify({ name: 'check-market', owner: { name: 'check' }, plugins: [{ name: 'check', source: './check', description: 'account check' }] }),
+        'check/.claude-plugin/plugin.json': JSON.stringify({ name: 'check', version: '1.0.0', description: 'account check' }),
+        'check/commands/word.md': `---\ndescription: account check\n---\n${PLUGIN_WORD}\n`,
       },
-      // Without the redirect the marketplace cannot be reached again: an account has the plugin
-      // only when it uses the default home's copy.
-      installed: at => rmSync(join(at.home, '.gitconfig'), { force: true }),
+      install: [
+        ['plugin', 'marketplace', 'add', PLUGIN_MARKET],
+        ['plugin', 'install', 'check@check-market'],
+      ],
       turn: ['-p', '/check:word'],
     },
   },
@@ -178,6 +181,19 @@ const SPECS: Record<string, Spec> = {
     env: () => ({}),
     first: ['exec', '--skip-git-repo-check', FIRST],
     again: ['exec', '--skip-git-repo-check', 'resume', '--last', SECOND],
+    plugin: {
+      files: {
+        '.agents/plugins/marketplace.json': JSON.stringify({ name: 'check-market', plugins: [{ name: 'check', source: { source: 'local', path: './check' }, description: 'account check' }] }),
+        'check/.codex-plugin/plugin.json': JSON.stringify({ name: 'check', version: '1.0.0', description: 'account check', skills: './skills/' }),
+        // Codex names a plugin's skills, with their descriptions, in each request.
+        'check/skills/word/SKILL.md': `---\nname: word\ndescription: ${PLUGIN_WORD}\n---\n${PLUGIN_WORD}\n`,
+      },
+      install: [
+        ['plugin', 'marketplace', 'add', PLUGIN_MARKET],
+        ['plugin', 'add', 'check@check-market'],
+      ],
+      turn: ['exec', '--skip-git-repo-check', 'hello'],
+    },
   },
   gemini: {
     npm: '@google/gemini-cli',
@@ -326,8 +342,9 @@ async function main(): Promise<number> {
       // Account 3 ran before plugins were shared: the CLI made a plugins folder of its own there.
       const before = { ...account, shared: account.shared.filter(rel => rel !== 'plugins') }
       if (!(await run(spec.first, envOf(paths, before, 3)))) throw new Error('a turn on account 3, before the plugin, failed')
-      for (const args of spec.plugin.install(at)) if (!(await run(args, {}))) throw new Error(`installing the plugin on the default account failed (${args.slice(0, 3).join(' ')})`)
-      spec.plugin.installed(at)
+      const market = pluginMarket(at, spec.plugin.files)
+      for (const args of spec.plugin.install) if (!(await run(args, {}))) throw new Error(`installing the plugin on the default account failed (${args.slice(0, 3).join(' ')})`)
+      market.gone()
       for (const id of [2, 3]) {
         const asked = model.bodies.length
         // The account's home is made ready at each start, as the app does it.
