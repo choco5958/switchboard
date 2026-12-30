@@ -49,7 +49,10 @@ export type KeyAction =
 
 // Keys while the question card has focus (not while typing in the memo):
 // an option's own key or its 1-based number picks it, Enter sends, h holds, m opens the memo.
-export function keyAction(key: string, options: Option[]): KeyAction {
+// A key held down comes again and again (`repeat`) and is still one press: one long h would hold
+// the question without the second press, and Enter held from the question before would send this one.
+export function keyAction(key: string, options: Option[], repeat = false): KeyAction {
+  if (repeat) return { type: 'none' }
   const lower = key.toLowerCase()
   if (key === 'Enter') return { type: 'send' }
   const byKey = options.find(o => o.key.toLowerCase() === lower)

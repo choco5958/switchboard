@@ -121,7 +121,7 @@ export function QuestionCard({
     const pressing = (event.key === 'Enter' || event.key === ' ') && !!control && !control.classList.contains('option')
     if (event.defaultPrevented || pressing) return
     if (!isOpen || busy || sending || typing || composing(event) || event.metaKey || event.ctrlKey || event.altKey) return
-    const action = keyAction(event.key, options)
+    const action = keyAction(event.key, options, event.repeat)
     if (action.type === 'none') return
     event.preventDefault()
     if (action.type === 'choose') setChoice(action.key)

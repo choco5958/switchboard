@@ -58,6 +58,11 @@ describe('keys', () => {
     expect(keyAction('m', options)).toEqual({ type: 'memo' })
   })
 
+  test('a key held down is one press: its repeats do nothing', () => {
+    for (const key of ['h', 'Enter', 'a', 'm', '1']) expect(keyAction(key, options, true), key).toEqual({ type: 'none' })
+    expect(keyAction('h', options, false)).toEqual({ type: 'hold' })
+  })
+
   test('an option keyed h wins over hold', () => {
     expect(keyAction('h', [{ key: 'h', label: '높게' }])).toEqual({ type: 'choose', key: 'h' })
   })
