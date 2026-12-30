@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { ko } from './i18n/ko'
@@ -384,7 +385,10 @@ describe('the first instruction on the line that starts a CLI', () => {
 
   it('a real shell hands it over whole, and runs nothing in it', () => {
     const said = 'fix "the login"\n$(touch /tmp/never) `id` $HOME \\ \' ; echo no -- --flag'
-    for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh']) {
+    // Whichever of them this computer has: a Linux without zsh is common.
+    const shells = ['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => existsSync(shell))
+    if (process.platform !== 'win32') expect(shells).toContain('/bin/sh')
+    for (const shell of shells) {
       const given = firstPromptArgs(claude, said, shell)!
       expect(given.words).toBe(`-- "$${PROMPT_ENV}"`)
       const out = execFileSync(shell, ['-c', `printf '%s' ${given.words.replace('-- ', '')}`], { env: { ...process.env, ...given.env }, encoding: 'utf8' })
