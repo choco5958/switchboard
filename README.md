@@ -116,6 +116,7 @@ Jump to any session, task or decision question. Gather projects into groups and 
 - `+` beside a project in the sidebar opens an installed agent or a plain shell there. The terminal shows up as a session under that project.
 - Your Mac does not sleep while an agent is working.
 - Drag a file from Finder or Explorer onto a terminal to type its path.
+- Text copied from a document or a web page may carry invisible line separators (U+2028, U+2029). Such text pastes into a terminal as it is. A session's browser tools read a page that holds them, and sessions of other CLIs post decision questions and messages that hold them.
 - Hold ⌘ (Ctrl on Windows and Linux) and click a web address in a terminal to open it. An address on this computer opens in the in-app browser, any other in your own browser. Korean, Japanese or Chinese words written right after an address are not read as part of it. An address with brackets in it (`…/wiki/Rust_(programming_language)`) is read up to its closing bracket.
 - To close the terminals when the app quits, turn on `Close terminals when the app quits` in Settings > Agent CLIs. On Windows the terminals close with the app.
 - When turned on in Settings > Permissions and access, the app answers yes ahead of time to the folder trust question of Codex, Copilot and Cursor for a folder they open for the first time. It is off by default and skips folders with agent config of their own (.codex, .cursor, .mcp.json and so on).
@@ -272,7 +273,7 @@ Turn on `Get notifications on this phone` in the home screen app to be notified 
 2. Paste the token into Settings > Answer on Telegram and click Connect bot.
 3. Click Get a link code and open the link on your phone within 10 minutes, then tap Start. Only that chat is connected.
 
-Allowing on Telegram takes a second tap, and requests with masked secrets cannot be allowed there.
+Allowing on Telegram takes a second tap, and requests with masked secrets cannot be allowed there. A button tap that arrives late, after a lost connection, still counts as your answer.
 
 ### Scheduled prompts
 
