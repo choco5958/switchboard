@@ -137,15 +137,18 @@ export function AgentSettings({ settings, part = 'cli' }: { settings: Record<str
         <SettingRow title={t('agents.showOthers')} hint={t('agents.showOthersHint')}>
           <Switch checked={showOthers} onChange={() => void toggleOthers()} label={t('agents.showOthers')} />
         </SettingRow>
-        <SettingRow title={t('agents.findQuestions')} hint={t('agents.findQuestionsHint')} more={t('agents.findQuestionsHintMore')}>
-          <Switch checked={findQuestions} onChange={() => void toggleFindQuestions()} label={t('agents.findQuestions')} />
-        </SettingRow>
         {keeps === true && (
           <SettingRow title={t('agents.closeOnQuit')} hint={t('agents.closeOnQuitHint')} more={t('agents.closeOnQuitHintMore')}>
             <Switch checked={closeOnQuit} onChange={() => void toggleCloseOnQuit()} label={t('agents.closeOnQuit')} />
           </SettingRow>
         )}
         {keeps === false && <SettingRow title={t('agents.closeOnQuit')} hint={t('agents.closeOnQuitOff')} />}
+      </SettingGroup>
+
+      <SettingGroup>
+        <SettingRow title={t('agents.findQuestions')} hint={t('agents.findQuestionsHint')} more={t('agents.findQuestionsHintMore')}>
+          <Switch checked={findQuestions} onChange={() => void toggleFindQuestions()} label={t('agents.findQuestions')} />
+        </SettingRow>
       </SettingGroup>
 
       <SettingGroup title={t('agents.secCli')} className="agent-cards">
