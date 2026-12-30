@@ -46,6 +46,7 @@ import { SLEEP_LOOK_MS, sleepClock } from './asleep.ts'
 import { type ChatAbout, type ChatDeps, type ChatHandle, type ChatService } from './chat.ts'
 import { DISCORD_API, createDiscord } from './discord.ts'
 import { SLACK_API, createSlack } from './slack.ts'
+import { createAsks } from './remote.ts'
 import { TELEGRAM_API, createTelegram } from './telegram.ts'
 import type { Connect } from './chatSocket.ts'
 import { MOBILE_PORT, createMobile, type Run, type TailscaleMode } from './mobile.ts'
@@ -436,6 +437,8 @@ export type BridgeOptions = {
 // command, fenced, never as the person's (outboxText, deliveryText, waitText).
 export function appOnly(method: string, path: string): boolean {
   if (/^\/(telegram|discord|slack)(\/|$)/.test(path) || path === '/app/check') return true
+  // What phones ask of the app's terminals (bridge/remote.ts): only the app takes and answers it.
+  if (path === '/remote/asks' || path.startsWith('/remote/asks/')) return true
   // Phones: turning them on, pairing and the view they read (bridge/mobile.ts).
   if (path === '/mobile' || path.startsWith('/mobile/')) return true
   if (method === 'GET') return /^\/commands\/\d+$/.test(path) || /^\/tasks\/\d+\/changes$/.test(path) || path === '/sessions/changes'
@@ -1603,12 +1606,12 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     })
   // How a session is for someone away from the desk: the app's four words (sessions.ts, Sidebar.tsx)
   // from what the bridge knows, and a line on it.
-  const phoneSession = (s: SessionNames & { id: string; project: string; usage: string; last_seen: number }, live: string[], asks: Set<string>, nowDoing: Map<string, string>) => {
+  const phoneSession = (s: SessionNames & { id: string; project: string; usage: string; last_seen: number; terminal: string }, live: string[], asks: Set<string>, nowDoing: Map<string, string>) => {
     const at = now()
     const turn = activity.get(s.id)
     const end = finished.get(s.id)
     const until = limitedUntil(s.usage, s.last_seen, at)
-    const row = (state: string, word: string, note = '') => ({ id: s.id, name: titleOf(s.id), project: s.project, live: live.includes(s.id), state, word, note, said: end && !end.stopped ? maskSecrets(end.said) : '' })
+    const row = (state: string, word: string, note = '') => ({ id: s.id, terminal: Boolean(s.terminal) && live.includes(s.id), name: titleOf(s.id), project: s.project, live: live.includes(s.id), state, word, note, said: end && !end.stopped ? maskSecrets(end.said) : '' })
     if (asks.has(s.id)) return row('ask', say('row.answer'))
     if (!live.includes(s.id)) return row('ended', say('row.ended'))
     if (turn?.state === 'working' && turn.waiting) return row('ask', say('row.answer'), say('row.askingNote'))
@@ -1650,8 +1653,8 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     // Live ones first, so the cap never leaves one of them out.
     const sessions = (
       db
-        .prepare('select id, project, name, topic, asked, usage, last_seen from sessions where last_seen > ? or id in (select value from json_each(?)) order by (id in (select value from json_each(?))) desc, last_seen desc limit 60')
-        .all(now() - DAY, JSON.stringify(live), JSON.stringify(live)) as (SessionNames & { id: string; project: string; usage: string; last_seen: number })[]
+        .prepare('select id, project, name, topic, asked, usage, last_seen, terminal from sessions where last_seen > ? or id in (select value from json_each(?)) order by (id in (select value from json_each(?))) desc, last_seen desc limit 60')
+        .all(now() - DAY, JSON.stringify(live), JSON.stringify(live)) as (SessionNames & { id: string; project: string; usage: string; last_seen: number; terminal: string })[]
     ).map(s => phoneSession(s, live, asks, nowDoing))
     return { lang: langNow(), now: now(), questions, approvals, sessions }
   }
@@ -1663,6 +1666,14 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     setSecret('vapid', JSON.stringify(made))
     return made
   }
+  // What phones ask of the app's terminals; the app hears that there is something, and takes it.
+  const asks = createAsks({
+    online: () => watchers.size > 0,
+    announce: () => {
+      for (const res of watchers) sseSend(res, 'change', { type: 'remote' })
+    },
+    words: why => say(why === 'closed' ? 'remote.closed' : why === 'late' ? 'remote.late' : 'remote.busy'),
+  })
   const mobile = createMobile({
     db,
     inner: viaPhone,
@@ -1752,7 +1763,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         watchers.delete(res)
         // The app closed: the person is away from it, and what waits goes to the messengers. Its loops
         // ended with it; one that only lost this stream tells them again (untilPass.ts).
-        if (watchers.size === 0) {
+        if (watchers.size === 0 && !closed) {
           loops.clear()
           for (const chat of chats.values()) chat.away()
           void phonesAway().catch(() => undefined)
@@ -1906,7 +1917,36 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       changed('mobile')
       return send(res, 200, { ok: true })
     }
+    const typingOne = path.match(/^\/mobile\/devices\/(\d+)\/typing$/)
+    if (method === 'POST' && typingOne) {
+      const body = await readJson(req)
+      if (!mobile.allowTyping(Number(typingOne[1]), body.on === true)) return send(res, 404, { error: say('bridge.notFound') })
+      changed('mobile')
+      return send(res, 200, { ok: true })
+    }
     if (method === 'GET' && path === '/mobile/view') return send(res, 200, phoneView())
+    // Working from a phone (bridge/remote.ts): the app answers, but a session's changed code is here.
+    const wanted = path.match(/^\/mobile\/remote\/(\w+)$/)
+    if (method === 'POST' && wanted) {
+      const body = await readJson(req)
+      if (wanted[1] === 'changes') {
+        const query = new URLSearchParams({ session: str(body.sessionId) })
+        for (const key of ['path', 'from', 'base', 'now']) if (str(body[key])) query.set(key, str(body[key]))
+        const { status, json } = await viaPhone('GET', `/sessions/changes?${query}`, undefined)
+        return send(res, status, json as Record<string, unknown>)
+      }
+      // A session by its id; the key of its terminal stays between the bridge and the app.
+      const { terminal: _, ...given } = body
+      const session = str(body.sessionId) ? (stmt('select terminal from sessions where id = ?').get(str(body.sessionId)) as { terminal: string } | undefined) : undefined
+      const { status, json } = await asks.ask(wanted[1]!, { ...given, ...(session ? { terminal: session.terminal } : {}) })
+      return send(res, status, json as Record<string, unknown>)
+    }
+    if (method === 'GET' && path === '/remote/asks') return send(res, 200, { asks: asks.take() })
+    const askOne = path.match(/^\/remote\/asks\/([0-9a-f]{32})$/)
+    if (method === 'POST' && askOne) {
+      const body = await readJson(req)
+      return send(res, asks.answer(askOne[1]!, { status: Number(body.status) || 500, json: body.json ?? {} }) ? 200 : 404, {})
+    }
 
     // The messengers (bridge/chat.ts), from the app's settings. Their tokens never leave the bridge.
     const [, service, act] = path.match(/^\/(telegram|discord|slack)(?:\/(token|pair|unpair|test))?$/) ?? []
@@ -3097,6 +3137,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     closed = true
     shuttingDown = true
     for (const chat of chats.values()) chat.stop()
+    asks.stop()
     stopped = mobile.shutdown()
     clearInterval(pruning)
     clearInterval(releasing)

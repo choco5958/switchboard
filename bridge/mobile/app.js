@@ -6,6 +6,7 @@
 // the view again.
 
 import { fromB64, fromUtf8, open, seal, toB64, utf8 } from './aead.js'
+import { createRemote } from './remote.js'
 
 const STORE = 'switchboard-phone'
 const app = document.getElementById('app')
@@ -288,6 +289,12 @@ function render(soft = false) {
     return
   }
   renderLater = false
+  // A page over the tabs (remote.js) changes itself; nothing here draws it anew.
+  const over = state === 'ready' || state === 'offline' ? remote.current() : null
+  if (over) {
+    if (!app.contains(over)) app.replaceChildren(over)
+    return
+  }
   const was = document.activeElement
   const inside = app.contains(was)
   const key = inside ? was.dataset.key : undefined
@@ -298,6 +305,8 @@ function render(soft = false) {
   back?.focus({ preventScroll: true })
   if (caret && back?.setSelectionRange) back.setSelectionRange(caret[0], caret[1])
 }
+
+const remote = createRemote({ el, say, api, flash, trouble, render, refresh })
 
 // The tabs as a screen reader and a keyboard expect them: the arrows, Home and End move between them.
 function tabKeys(event) {
@@ -372,7 +381,7 @@ function draw() {
         pushOn ? el('br') : null,
         say('refreshed', { time: new Date(view.now).toLocaleTimeString(view.lang, { hour: '2-digit', minute: '2-digit' }) }),
         homeHint() ? el('br') : null,
-        homeHint() ? say('homeHint') : null,
+        homeHint() ? (install ? el('button', { type: 'button', className: 'more', 'data-key': 'install', onclick: () => void installApp() }, say('install')) : say(ios() ? 'homeHintIos' : 'homeHint')) : null,
       ),
     )
   }
@@ -386,6 +395,25 @@ const standalone = () => navigator.standalone === true || matchMedia('(display-m
 const ios = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 // An iPhone home screen app keeps storage of its own and pairs with a code, which only HTTPS hands out.
 const homeHint = () => !standalone() && (strong() || !ios())
+
+// Where the browser can put the page on the home screen itself (Chrome, Edge, Samsung), it says
+// so once, and a button does it; elsewhere the hint says how.
+let install = null
+addEventListener('beforeinstallprompt', event => {
+  event.preventDefault()
+  install = event
+  render(true)
+})
+addEventListener('appinstalled', () => {
+  install = null
+  flash(say('installed'))
+})
+async function installApp() {
+  const asked = install
+  install = null
+  await asked.prompt()
+  render()
+}
 
 // The code the app shows next to the QR code, for a home screen app that cannot open the QR link itself.
 let codeDraft = ''
@@ -632,7 +660,15 @@ const readable = text =>
   text.split(/^```[^\n]*$/m).map((part, i) => (part.trim() === '' ? null : i % 2 === 1 ? el('pre', {}, part.replace(/^\n|\n$/g, '')) : el('p', { className: 'body' }, part.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+ /gm, '').trim())))
 
 function drawSessions() {
-  if (view.sessions.length === 0) return empty('noSessions')
+  const tools = mayStrong()
+    ? el(
+        'div',
+        { className: 'actions tools' },
+        el('button', { type: 'button', className: 'btn primary', 'data-key': 'new', onclick: () => void remote.newSession() }, say('newSession')),
+        el('button', { type: 'button', className: 'btn', 'data-key': 'terminals', onclick: () => void remote.terminals() }, say('terminals')),
+      )
+    : null
+  if (view.sessions.length === 0) return [tools, ...empty('noSessions')]
   const rows = inOrder().map(s => {
     const open = target === s.id
     // The first line of what it said stands for the answer until the row is opened.
@@ -662,10 +698,19 @@ function drawSessions() {
         s.note ? el('p', { className: 'small' }, s.note) : null,
         s.said ? el('div', { className: 'said' }, readable(s.said)) : null,
         card ? el('button', { className: 'btn primary', 'data-key': `go:${s.id}`, onclick: () => (pickTab('answer'), scrollTo(0, 0)) }, say('goAnswer')) : drawComposer(s),
+        mayStrong()
+          ? el(
+              'div',
+              { className: 'links' },
+              s.terminal ? el('button', { type: 'button', className: 'more', 'data-key': `term:${s.id}`, onclick: () => void remote.terminal({ sessionId: s.id }, s.name) }, say('seeTerminal')) : null,
+              el('button', { type: 'button', className: 'more', 'data-key': `changes:${s.id}`, onclick: () => void remote.changes(s.id, s.name) }, say('changes')),
+              s.terminal && s.state === 'working' ? el('button', { type: 'button', className: 'more', 'data-key': `stop:${s.id}`, onclick: () => void remote.stop(s.id) }, say('stop')) : null,
+            )
+          : null,
       ),
     ]
   })
-  return [el('section', { className: 'card list' }, rows.flat())]
+  return [tools, el('section', { className: 'card list' }, rows.flat())]
 }
 
 function drawComposer(s) {
@@ -710,6 +755,7 @@ function openFrom(link) {
   if (!TABS.includes(name)) return
   if (name === 'sessions' && link.get('tag')?.startsWith('s')) target = link.get('tag').slice(1)
   history.replaceState(null, '', location.pathname)
+  remote.leave()
   pickTab(name)
 }
 

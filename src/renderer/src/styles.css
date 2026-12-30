@@ -196,6 +196,7 @@ kbd {
   font: 500 var(--fs-md)/var(--lh-tight) var(--sans); white-space: nowrap; cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
+a.btn { text-decoration: none; }
 .btn:hover:not(:disabled) { box-shadow: var(--btn-shadow), inset 0 0 0 99px var(--hover-bg); }
 .btn:active:not(:disabled) { transform: var(--press); }
 .btn:disabled { opacity: 0.5; cursor: default; }
@@ -353,7 +354,7 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var
   text-align: left; cursor: pointer;
 }
 .choice + .choice { border-top: var(--bw) solid var(--line); }
-.choice::before { content: ''; flex: none; width: 18px; height: 18px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+.choice::before { content: ''; flex: none; box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
 .choice:hover::before { border-color: var(--text); }
 .choice[aria-checked='true']::before { border: 5px solid var(--accent); }
 .choice[aria-checked='true'] { font-weight: 500; }

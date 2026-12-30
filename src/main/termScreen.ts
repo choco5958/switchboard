@@ -7,11 +7,14 @@ import xterm from '@xterm/headless'
 
 const { Terminal } = xterm
 
-export type Screen = { write: (data: string) => void; resize: (cols: number, rows: number) => void; rows: () => string[]; dispose: () => void }
+// Lines kept above the screen, for someone who reads a terminal on a phone (remote.ts).
+const SCROLLBACK = 300
+
+export type Screen = { write: (data: string) => void; resize: (cols: number, rows: number) => void; rows: () => string[]; lines: () => string[]; cursor: () => { x: number; y: number }; dispose: () => void }
 
 // `onTitle`: the title a program sets on its terminal (OSC 0 and 2), each time it sets one.
 export function createScreen(cols: number, rows: number, onTitle?: (title: string) => void): Screen {
-  const term = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true })
+  const term = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true })
   if (onTitle) term.onTitleChange(onTitle)
   return {
     write: data => term.write(data),
@@ -19,9 +22,17 @@ export function createScreen(cols: number, rows: number, onTitle?: (title: strin
     rows: () => {
       const buffer = term.buffer.active
       const out: string[] = []
-      for (let y = 0; y < term.rows; y++) out.push(buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? '')
+      for (let y = 0; y < term.rows; y++) out.push(buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? '')
       return out
     },
+    // Everything kept, the lines that scrolled away first; the cursor counts from the first of them.
+    lines: () => {
+      const buffer = term.buffer.active
+      const out: string[] = []
+      for (let y = 0; y < buffer.baseY + term.rows; y++) out.push(buffer.getLine(y)?.translateToString(true) ?? '')
+      return out
+    },
+    cursor: () => ({ x: term.buffer.active.cursorX, y: term.buffer.active.baseY + term.buffer.active.cursorY }),
     dispose: () => term.dispose(),
   }
 }

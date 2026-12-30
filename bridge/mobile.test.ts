@@ -1,6 +1,6 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createCipheriv, createDecipheriv, createECDH, createPublicKey, randomBytes, verify } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createECDH, createHash, createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto'
 import { createServer, request } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -574,7 +574,13 @@ test('a phone reaches only what it is for', () => {
   assert.ok(mobileRouteAllowed('POST', '/questions/3/answer'))
   assert.ok(mobileRouteAllowed('POST', '/approvals/3/answer'))
   assert.ok(mobileRouteAllowed('POST', '/outbox'))
-  for (const [method, path] of [['GET', '/state'], ['POST', '/settings'], ['POST', '/mobile/pair'], ['POST', '/telegram/token'], ['POST', '/commands'], ['GET', '/approvals/3']]) {
+  // Working from the phone, all of it on the strong connection only.
+  for (const name of ['offer', 'start', 'terminals', 'screen', 'stop', 'type', 'changes']) {
+    assert.ok(mobileRouteAllowed('POST', `/mobile/remote/${name}`))
+    assert.ok(needsStrong('POST', `/mobile/remote/${name}`, {}))
+  }
+  assert.ok(needsStrong('POST', '/unlock', { step: 'ask' }))
+  for (const [method, path] of [['GET', '/state'], ['POST', '/settings'], ['POST', '/mobile/pair'], ['POST', '/telegram/token'], ['POST', '/commands'], ['GET', '/approvals/3'], ['POST', '/mobile/remote/other'], ['GET', '/remote/asks'], ['POST', '/mobile/devices/1/typing']]) {
     assert.ok(!mobileRouteAllowed(method!, path!), String(path))
   }
 })
@@ -917,6 +923,60 @@ describe('a paired phone', () => {
     await new Promise(resolve => setTimeout(resolve, 100))
     assert.equal(pushes.length, before)
     port = (await call('POST', '/mobile', { enabled: true, port: 0 })).json.port
+  })
+
+  test('works on the terminals through the app, and types only after its own check', async () => {
+    await call('POST', '/sessions', { id: 'far1', cwd: '/w/far', terminal: 'c'.repeat(32) })
+    assert.equal((await ask('POST', '/mobile/remote/terminals')).status, 409, 'no app is open')
+    const handed: { kind: string; body: Record<string, unknown> }[] = []
+    const stream = request({ socketPath, method: 'GET', path: '/stream', headers: { 'x-switchboard-app': APP_KEY } }, res => {
+      res.setEncoding('utf8')
+      res.on('error', () => undefined)
+      res.on('data', (chunk: string) => {
+        if (!chunk.includes('"remote"')) return
+        assert.ok(!chunk.includes('ls -la'), 'the event says nothing of the ask')
+        void call('GET', '/remote/asks').then(async ({ json }) => {
+          for (const one of json.asks) {
+            handed.push(one)
+            await call('POST', `/remote/asks/${one.id}`, { status: 200, json: { kind: one.kind } })
+          }
+        })
+      })
+    })
+    stream.on('error', () => undefined)
+    stream.end()
+    let up = 0
+    for (let i = 0; i < 100 && up !== 200; i++) {
+      up = (await ask('POST', '/mobile/remote/terminals')).status
+      if (up !== 200) await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(up, 200)
+    assert.equal((await call('GET', '/remote/asks', undefined, false)).status, 403, 'only the app takes asks')
+    // The app gets the terminal's key from the bridge, never from the phone.
+    assert.equal((await ask('POST', '/mobile/remote/screen', { sessionId: 'far1', terminal: 'x' })).status, 200)
+    assert.equal(handed.at(-1)!.body.terminal, 'c'.repeat(32))
+    await ask('POST', '/mobile/remote/screen', { terminal: 'c'.repeat(32) })
+    assert.equal(handed.at(-1)!.body.terminal, undefined)
+
+    const typing = () => ask('POST', '/mobile/remote/type', { id: 'x', text: 'ls -la' })
+    assert.deepEqual([(await typing()).status, (await typing()).json.locked], [403, true])
+    assert.equal((await call('POST', `/mobile/devices/${phone.id}/typing`, { on: true }, false)).status, 403, 'only the app allows it')
+    assert.equal((await ask('POST', `/mobile/devices/${phone.id}/typing`, { on: true })).status, 403, 'not the phone itself')
+    assert.equal((await call('POST', `/mobile/devices/${phone.id}/typing`, { on: true })).status, 200)
+    assert.equal((await typing()).status, 403, 'allowed, and still without its check')
+    const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    const asked = (await ask('POST', '/unlock', { step: 'ask' })).json
+    assert.deepEqual([asked.allowed, asked.registered, asked.domain], [true, false, DOMAIN])
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: asked.challenge, origin: `https://${DOMAIN}` }))
+    const authData = Buffer.concat([createHash('sha256').update(DOMAIN).digest(), Buffer.from([5, 0, 0, 0, 0])])
+    const made = await ask('POST', '/unlock', { step: 'register', id: 'aWQ', key: toB64(publicKey.export({ format: 'der', type: 'spki' })), clientData: toB64(clientData), authData: toB64(authData) })
+    assert.equal(made.status, 200)
+    assert.equal((await typing()).status, 200)
+    assert.deepEqual(handed.at(-1), { id: (handed.at(-1) as unknown as { id: string }).id, kind: 'type', body: { id: 'x', text: 'ls -la' } })
+    assert.equal((await call('GET', '/mobile')).json.devices.find((d: { id: number }) => d.id === phone.id).typing, true)
+    await call('POST', `/mobile/devices/${phone.id}/typing`, { on: false })
+    assert.equal((await typing()).status, 403)
+    stream.destroy()
   })
 
   test('turned off, it stops listening', async () => {

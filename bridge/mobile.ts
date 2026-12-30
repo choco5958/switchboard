@@ -27,6 +27,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { maskSecrets } from '../src/shared/pageLog.ts'
 import { fromB64, fromUtf8, open, seal, toB64, utf8 } from './mobile/aead.js'
+import { createUnlock } from './remote.ts'
 import { sendPush, validSubscription, type PushMessage, type Subscription, type VapidKeys } from './push.ts'
 import { hasHidden, shortCode, showHidden } from './chat.ts'
 
@@ -43,11 +44,14 @@ const STATIC = join(dirname(fileURLToPath(import.meta.url)), 'mobile')
 const FILES: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
   '/aead.js': ['aead.js', 'text/javascript; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icon.png': ['icon.png', 'image/png'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/icon-mask.png': ['icon-mask.png', 'image/png'],
 }
 const HEADERS = {
   'content-security-policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -56,9 +60,16 @@ const HEADERS = {
   'cache-control': 'no-store',
 }
 
+// Working from the phone (remote.ts): a new session, the terminals, their screens, a session's
+// changed code. All of it only on a strong connection (needsStrong), and typing after the phone's
+// own face or fingerprint check as well.
+export const TYPE_ROUTE = '/mobile/remote/type'
+export const REMOTE_ROUTES = ['offer', 'start', 'terminals', 'screen', 'stop', 'type', 'changes'].map(name => `/mobile/remote/${name}`)
+
 // What a phone may ask of the bridge: the same routes the app uses for these, nothing else.
 export function mobileRouteAllowed(method: string, path: string): boolean {
   if (method === 'GET') return path === '/mobile/view'
+  if (method === 'POST' && REMOTE_ROUTES.includes(path)) return true
   return method === 'POST' && (/^\/questions\/\d+\/(answer|hold)$/.test(path) || /^\/approvals\/\d+\/answer$/.test(path) || path === '/outbox')
 }
 
@@ -213,8 +224,8 @@ const within = <T>(ms: number, promise: Promise<T>, fallback: T): Promise<T> =>
 
 export type Inner = (method: string, path: string, body: unknown) => Promise<{ status: number; json: unknown }>
 // `strong`: paired through the HTTPS address, so it may allow and write (needsStrong).
-// `code`: its pairing code still works.
-export type Device = { id: number; name: string; created_at: number; last_seen: number | null; strong: boolean; code: boolean }
+// `code`: its pairing code still works. `typing`: it may type into terminals (remote.ts).
+export type Device = { id: number; name: string; created_at: number; last_seen: number | null; strong: boolean; code: boolean; typing: boolean }
 export type MobileStatus = { listening: boolean; port: number; error: string; lan: boolean; addresses: MobileAddress[]; devices: Device[]; tailscale: TailscaleState }
 
 // A sealed message's JSON, or null.
@@ -284,7 +295,7 @@ export function strongTransport(address: string, headers: IncomingHttpHeaders, d
 // add words of its own to a decision's answer or a deny (they reach the session as well).
 export function needsStrong(method: string, path: string, body: unknown): boolean {
   if (method !== 'POST') return false
-  if (path === '/outbox') return true
+  if (path === '/outbox' || path === '/unlock' || REMOTE_ROUTES.includes(path)) return true
   const words = (value: unknown) => value !== undefined && value !== null && !(typeof value === 'string' && value.trim() === '')
   if (/^\/questions\/\d+\/answer$/.test(path)) return words((body as { memo?: unknown } | null)?.memo)
   if (!/^\/approvals\/\d+\/answer$/.test(path)) return false
@@ -403,7 +414,8 @@ export function createMobile(options: {
   let httpsDomain = ''
   let domainTimer: ReturnType<typeof setInterval> | undefined
   const run = options.run ?? runFile
-  const tailscaleAt = options.tailscale === undefined ? tailscaleBin() : options.tailscale
+  // Looked for each time: the person may install it while the settings screen tells them how.
+  const tailscaleAt = () => (options.tailscale === undefined ? tailscaleBin() : options.tailscale)
   const addressOf = options.addressOf ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? '')
 
   // Pairings nobody used within PAIR_MS, and their codes, go.
@@ -417,9 +429,10 @@ export function createMobile(options: {
   }
   const strongDevice = (id: number): boolean => (db.prepare('select strong from mobile_devices where id = ?').get(id) as { strong: number } | undefined)?.strong === 1
   const devices = (): Device[] =>
-    (db.prepare('select id, name, created_at, last_seen, strong from mobile_devices order by id').all() as (Omit<Device, 'strong' | 'code'> & { strong: number })[]).map(d => ({
+    (db.prepare('select id, name, created_at, last_seen, strong from mobile_devices order by id').all() as (Omit<Device, 'strong' | 'code' | 'typing'> & { strong: number })[]).map(d => ({
       ...d,
       strong: d.strong === 1,
+      typing: unlock.allowed(d.id),
       code: [...codes.values()].some(entry => entry.device === d.id),
     }))
   // A phone proved it holds its key: its code goes, so nobody can claim the same key later.
@@ -530,6 +543,18 @@ export function createMobile(options: {
     return plain ? { device, key, plain } : null
   }
 
+  const unlock = createUnlock({ db, now, domain: () => httpsDomain })
+  // This phone's face or fingerprint check, for typing into terminals.
+  function unlockRoute(device: number, body: unknown): { status: number; json: unknown } {
+    const { step, ...given } = (body ?? {}) as Record<string, unknown>
+    if (step === 'ask') return { status: 200, json: unlock.challenge(device) }
+    if (step === 'lock') unlock.lock(device)
+    else if (step !== 'register' && step !== 'check') return { status: 400, json: { error: 'unknown step' } }
+    else if (!unlock[step === 'register' ? 'register' : 'unlock'](device, given)) return { status: 403, json: { error: 'locked', locked: true } }
+    else if (step === 'register') options.changed?.()
+    return { status: 200, json: unlock.status(device) }
+  }
+
   // This phone's own notifications: the bridge's public VAPID key, and turning them on or off.
   function pushRoute(device: number, method: string, path: string, body: unknown): { status: number; json: unknown } {
     if (method === 'GET' && path === '/push-key') return { status: 200, json: { key: options.vapid().publicKey } }
@@ -580,10 +605,14 @@ export function createMobile(options: {
         ? { status: 403, json: { error: 'strong', strong: true, pairAgain: strongHere } }
         : path === '/push-key' || path === '/push'
           ? pushRoute(device, method, path, body)
-          : !mobileRouteAllowed(method, path)
+          : !mobileRouteAllowed(method, path) && !(method === 'POST' && path === '/unlock')
             ? { status: 403, json: { error: 'not allowed' } }
             : needsStrong(method, path, body) && !(strongHere && strongPhone)
               ? { status: 403, json: { error: 'strong', strong: true, pairAgain: strongHere } }
+              : path === '/unlock'
+                ? unlockRoute(device, body)
+              : path === TYPE_ROUTE && !unlock.use(device)
+                ? { status: 403, json: { error: 'locked', locked: true } }
               : allowing && (body as { decision?: unknown }).decision === 'allow' && hasHidden(options.summaryOf?.(Number(allowing[1])) ?? '')
                 ? { status: 403, json: { error: 'hidden', hidden: true } }
                 : await options.inner(method, path, body)
@@ -718,7 +747,7 @@ export function createMobile(options: {
   // Tailscale HTTPS off, when it goes to this port: what takes the port next would get the
   // person's HTTPS address, and with it the keys its pages keep.
   const tailscaleOff = async (at: number) => {
-    if (at > 0 && (await tailscaleState(at, run, tailscaleAt)).served) await setTailscaleServe(false, at, run, tailscaleAt)
+    if (at > 0 && (await tailscaleState(at, run, tailscaleAt())).served) await setTailscaleServe(false, at, run, tailscaleAt())
   }
 
   // `offTailscale`: phones were turned off, or the bridge is on its way out. Off before the port
@@ -792,15 +821,15 @@ export function createMobile(options: {
     }
     // Another program has the port: Tailscale HTTPS would bring the person's phones to it.
     if (!server) return void (await tailscaleOff(wanted).catch(() => {}))
-    const found = await tailscaleState(port, run, tailscaleAt)
+    const found = await tailscaleState(port, run, tailscaleAt())
     httpsDomain = found.domain
     if (mode === undefined && found.domain) options.keepTailscale?.(found.served ? (found.funnel ? 'funnel' : 'serve') : 'off')
     // Funnel only while the tailnet allows it: asked without that, the command waits instead of failing.
     if (mode !== undefined && mode !== 'off' && found.domain && !found.served && !found.busy) {
-      await setTailscaleServe(true, port, run, tailscaleAt, mode === 'funnel' && found.funnelAllowed).catch(() => {})
+      await setTailscaleServe(true, port, run, tailscaleAt(), mode === 'funnel' && found.funnelAllowed).catch(() => {})
     }
     const lookUp = async () => {
-      httpsDomain = (await tailscaleState(port, run, tailscaleAt)).domain
+      httpsDomain = (await tailscaleState(port, run, tailscaleAt())).domain
     }
     domainTimer = setInterval(() => void lookUp().catch(() => {}), DOMAIN_MS)
     domainTimer.unref()
@@ -819,12 +848,12 @@ export function createMobile(options: {
     status: async (): Promise<MobileStatus> => {
       await queue
       prune()
-      const tailscale = await tailscaleState(port, run, tailscaleAt)
+      const tailscale = await tailscaleState(port, run, tailscaleAt())
       if (tailscale.domain) httpsDomain = tailscale.domain
       const addresses = server ? mobileAddresses(port, { name: bonjourName(), https: tailscale.served ? tailscale.domain : null, lan }) : []
       return { listening: server !== null, port, error, lan, addresses, devices: devices(), tailscale }
     },
-    tailscale: (on: boolean, funnel = false) => setTailscaleServe(on, port, run, tailscaleAt, funnel),
+    tailscale: (on: boolean, funnel = false) => setTailscaleServe(on, port, run, tailscaleAt(), funnel),
     // A new phone: its id and key go into the QR code the app shows once, and a code for a
     // phone that types it instead. `kind`: the address the QR code links to; only the HTTPS one
     // keeps the key off a network where the page could be swapped.
@@ -839,7 +868,10 @@ export function createMobile(options: {
       codes.set(code, { device: id, until: now() + PAIR_MS })
       return { id, key, code }
     },
+    // Said on the computer: this phone may type into terminals, or no longer.
+    allowTyping: (id: number, on: boolean): boolean => (!on || strongDevice(id)) && unlock.allow(id, on),
     revoke: (id: number): boolean => {
+      unlock.forget(id)
       const removed = db.prepare('delete from mobile_devices where id = ?').run(id).changes > 0
       seen.delete(id)
       for (const [code, entry] of codes) if (entry.device === id) codes.delete(code)

@@ -22,6 +22,7 @@ import { nameOfPrompt, topicOfTitle } from '../shared/sessionName'
 import { HOST_DOWN, hostSupported, localBackend, terminalHosts, type HostEvents, type Hosts, type TermBackend } from './termClient'
 import { hostDir, type Snapshot } from './termProtocol'
 import type { SpawnPty } from './termCore'
+import type { RemoteTerm } from './remote'
 
 // Terminals in the IDE's bottom dock. Each is a login shell in a project folder;
 // a Claude terminal types `claude --plugin-dir <this app's mod>` into it first,
@@ -86,6 +87,20 @@ export function typingTarget(key: string): TypingTarget | undefined {
 // The agents' terminals that run now (lastTerminals.ts), without the plain shells.
 export const agentTerminals = (): { key: string; cwd: string; agent: string; title: string }[] =>
   [...terms.values()].filter(one => one.alive && (one.claude || one.agent)).map(one => ({ key: one.key, cwd: one.cwd, agent: one.agent || 'claude', title: one.title }))
+
+// The dock's terminals for a phone the person works from (remote.ts), in the dock's order.
+export const remoteTerminals = (): RemoteTerm[] =>
+  [...terms.values()].map(term => ({
+    ...info(term),
+    key: term.key,
+    seq: term.seq,
+    paste: term.paste,
+    lines: () => term.screen.lines(),
+    cursor: () => term.screen.cursor(),
+    write: data => {
+      if (term.alive) term.backend.write(term.key, data)
+    },
+  }))
 
 let onClosed: (key: string) => void = () => undefined
 // The person closed a terminal: it did not just end.

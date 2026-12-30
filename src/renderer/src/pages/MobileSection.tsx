@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import qrcode from 'qrcode-generator'
 import { agoText, listed, t } from '../../../shared/i18n'
+import { Icon } from '../Icons'
 import { useToast } from '../parts'
 import { Button, Choices, Confirm, Input, MenuItem, More, Notice, Picker, SettingGroup, SettingRow, Switch } from '../ui'
 
@@ -11,7 +12,7 @@ import { Button, Choices, Confirm, Input, MenuItem, More, Notice, Picker, Settin
 // another address (changing the address hides it).
 
 type Address = { address: string; kind: 'name' | 'lan' | 'tailscale' | 'https'; url: string }
-type Device = { id: number; name: string; created_at: number; last_seen: number | null; strong: boolean; code: boolean }
+type Device = { id: number; name: string; created_at: number; last_seen: number | null; strong: boolean; code: boolean; typing: boolean }
 type Tailscale = { installed: boolean; domain: string; served: boolean; busy: boolean; funnel: boolean; funnelAllowed: boolean; funnelLink: string }
 type Status = { enabled: boolean; listening: boolean; port: number; error: string; lan: boolean; addresses: Address[]; devices: Device[]; tailscale: Tailscale }
 
@@ -75,6 +76,9 @@ export function MobileSection() {
   // A Tailscale failure, kept on screen: its text often names a page to open.
   const [tailscaleError, setTailscaleError] = useState('')
   const [revoking, setRevoking] = useState<Device | null>(null)
+  const [allowing, setAllowing] = useState<Device | null>(null)
+
+  const settingUp = picked === 'anywhere' && status !== null && !status.tailscale.domain
 
   const load = useCallback(async () => {
     const reply = await window.ide.bridge('GET', '/mobile')
@@ -85,14 +89,15 @@ export function MobileSection() {
   }, [])
   useEffect(() => {
     void load()
-    // Last seen times change without an event.
-    const timer = setInterval(() => void load(), 15_000)
+    // Last seen times change without an event. While the person sets Tailscale up elsewhere, each
+    // step shows as done soon after it is.
+    const timer = setInterval(() => void load(), settingUp ? 3000 : 15_000)
     const off = window.ide.onChange(event => event.type === 'mobile' && void load())
     return () => {
       clearInterval(timer)
       off()
     }
-  }, [load])
+  }, [load, settingUp])
 
   // The way already on, else the one that needs nothing installed.
   const where: Where = picked ?? (status?.tailscale.served ? 'anywhere' : 'wifi')
@@ -163,6 +168,11 @@ export function MobileSection() {
     await load()
     if (reply.ok) toast(t('mobile.revokedDone', { name: device.name }))
   }
+  const setTyping = async (device: Device, on: boolean) => {
+    const reply = await post(`/mobile/devices/${device.id}/typing`, { on })
+    await load()
+    if (reply.ok && on) toast(t('mobile.typingNow'))
+  }
   const kindLabel = (a: Address) => (a.kind === 'lan' ? undefined : t(a.kind === 'https' && status.tailscale.funnel ? 'mobile.httpsFunnel' : KIND_LABEL[a.kind]))
   const { tailscale } = status
 
@@ -174,6 +184,14 @@ export function MobileSection() {
             <b>{revoking.name}</b>
           </p>
           <p>{t('mobile.revokeBody')}</p>
+        </Confirm>
+      )}
+      {allowing && (
+        <Confirm title={t('mobile.typingAsk')} action={t('mobile.typingAllow')} onConfirm={() => void setTyping(allowing, true)} onClose={() => setAllowing(null)}>
+          <p>
+            <b>{allowing.name}</b>
+          </p>
+          <p>{t('mobile.typingBody')}</p>
         </Confirm>
       )}
       <SettingGroup>
@@ -206,30 +224,29 @@ export function MobileSection() {
               <Switch checked={status.lan} disabled={busy} label={t('mobile.lan')} onChange={() => void setLan(!status.lan)} />
             </SettingRow>
           )}
-          {where === 'anywhere' && !tailscale.installed && (
-            <SettingRow title={t('mobile.tailscaleNone')} hint={t('mobile.outside')} more={t('mobile.outsideMore')}>
-              <Button size="sm" onClick={() => window.open(TAILSCALE_GET)}>
-                {t('mobile.tailscaleGet')}
-              </Button>
-            </SettingRow>
-          )}
-          {where === 'anywhere' && tailscale.installed && !tailscale.domain && (
-            <SettingRow title={t('mobile.tailscaleNoName')} hint={t('mobile.tailscaleLogin')}>
-              <Button size="sm" onClick={() => window.open(TAILSCALE_DNS)}>
-                {t('mobile.tailscaleAdmin')}
-              </Button>
-            </SettingRow>
-          )}
-          {where === 'anywhere' && tailscale.installed && tailscale.domain && (
+          {where === 'anywhere' && (
             <>
-              <SettingRow title={t('mobile.tailscaleOn')} hint={t(!tailscale.served && tailscale.busy ? 'mobile.tailscaleBusy' : 'mobile.tailscaleHint')}>
+              <SettingRow
+                title={t('mobile.step1')}
+                hint={tailscale.domain ? t('mobile.step1Done', { name: tailscale.domain }) : t(tailscale.installed ? 'mobile.tailscaleLogin' : 'mobile.outside')}
+              >
+                {tailscale.domain ? (
+                  <Icon name="check" />
+                ) : (
+                  <Button size="sm" onClick={() => window.open(tailscale.installed ? TAILSCALE_DNS : TAILSCALE_GET)}>
+                    {t(tailscale.installed ? 'mobile.tailscaleAdmin' : 'mobile.tailscaleGet')}
+                  </Button>
+                )}
+              </SettingRow>
+              <SettingRow title={t('mobile.step2')} hint={t(!tailscale.served && tailscale.busy ? 'mobile.tailscaleBusy' : 'mobile.tailscaleHint')}>
                 <Switch
                   checked={tailscale.served}
-                  disabled={busy || (!tailscale.served && tailscale.busy)}
-                  label={t('mobile.tailscaleOn')}
+                  disabled={busy || !tailscale.domain || (!tailscale.served && tailscale.busy)}
+                  label={t('mobile.step2')}
                   onChange={() => void setTailscale({ on: !tailscale.served })}
                 />
               </SettingRow>
+              <SettingRow title={t('mobile.step3')} hint={t(tailscale.funnel ? 'mobile.step3Skip' : 'mobile.step3Hint')} />
               {tailscale.served && (
                 <SettingRow
                   title={t('mobile.funnel')}
@@ -251,6 +268,7 @@ export function MobileSection() {
                   <Switch checked={tailscale.funnel} disabled={busy} label={t('mobile.funnel')} onChange={() => void setTailscale({ on: true, funnel: !tailscale.funnel })} />
                 </SettingRow>
               )}
+              <SettingRow title={t('mobile.step4')} hint={t(tailscale.served ? 'mobile.step4Hint' : 'mobile.step4Wait')} />
             </>
           )}
           {where === 'anywhere' && tailscaleError && (
@@ -320,8 +338,13 @@ export function MobileSection() {
             <SettingRow
               key={d.id}
               title={d.name}
-              hint={listed([d.last_seen ? t('mobile.lastSeen', { time: agoText(Date.now() - d.last_seen) }) : t('mobile.never'), !d.strong && t('mobile.weakDevice')])}
+              hint={listed([d.last_seen ? t('mobile.lastSeen', { time: agoText(Date.now() - d.last_seen) }) : t('mobile.never'), !d.strong && t('mobile.weakDevice'), d.typing && t('mobile.typingOn')])}
             >
+              {d.strong && (
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => (d.typing ? void setTyping(d, false) : setAllowing(d))}>
+                  {t(d.typing ? 'mobile.typingStop' : 'mobile.typingAllow')}
+                </Button>
+              )}
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRevoking(d)}>
                 {t('mobile.revoke')}
               </Button>

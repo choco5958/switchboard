@@ -27,7 +27,7 @@ const STALE_MS = 7 * 24 * 3600_000
 
 let cached: AgentDetect | null = null
 
-function detect(force = false): Promise<AgentDetect> {
+export function detect(force = false): Promise<AgentDetect> {
   if (cached && !force) return Promise.resolve(cached)
   const bins = ['node', ...new Set(AGENTS.map(p => p.bin))]
   const shell = loginShell()

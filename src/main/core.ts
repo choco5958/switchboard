@@ -16,9 +16,10 @@ import { registerDevServers } from './devservers'
 import { bridgePathAllowed, debugPathAllowed } from './guard'
 import { saveShot } from './shots'
 import { anyoneWorking } from './awake'
-import { agentTerminals, dockIdOf, keyOfDock, onLaterPrompt, onTerminalClosed, onTerminalTopic, onTerminalsChange, openClaudeIn, openTerminal, registerTerminals, setCloseTerminalsOnQuit, startTerminalHost, terminalConfigDir, typingTarget } from './terminals'
+import { agentTerminals, dockIdOf, keyOfDock, onLaterPrompt, onTerminalClosed, onTerminalTopic, onTerminalsChange, openClaudeIn, openTerminal, registerTerminals, remoteTerminals, setCloseTerminalsOnQuit, startTerminalHost, terminalConfigDir, typingTarget } from './terminals'
 import { registerSessionHistory } from './sessionHistory'
-import { openAgentIn, registerAgentTerms } from './agentTerms'
+import { detect, openAgentIn, registerAgentTerms } from './agentTerms'
+import { createRemote } from './remote'
 import { startAgentDelivery } from './agentDelivery'
 import { startFirstPrompts } from './firstPrompt'
 import { checkCommands, createUntilPass } from './untilPass'
@@ -35,7 +36,7 @@ import { STALL_MS, stalledSessions } from '../shared/stall'
 import { saidLine } from '../shared/text'
 import { limitedUntil } from '../shared/limit'
 import { resolveLang, setLang, t } from '../shared/i18n'
-import { CLOSE_TERMINALS_KEY } from '../shared/agents'
+import { CLOSE_TERMINALS_KEY, CUSTOM_AGENTS_KEY, customAgents, routineAgents } from '../shared/agents'
 import { hostBuilds } from './termClient'
 import { hostDir } from './termProtocol'
 import { platform } from './platform'
@@ -344,8 +345,10 @@ export function watchCore(): void {
       else platform().setBadge('')
     },
     onEvent: event => {
-      // A scheduled prompt found no session of its agent in its project: start one there.
       const change = event as { type?: string; routineId?: unknown; limited?: unknown }
+      // A phone asks something of the terminals (remote.ts). Nothing the page shows changed.
+      if (change.type === 'remote') return void remote.onAsk().catch(error => console.error('remote:', error))
+      // A scheduled prompt found no session of its agent in its project: start one there.
       if (change.type === 'routine-open') void openForRoutine(change.routineId, change.limited === true)
       // A session kept at a command until it passes is done with its turn: run the command.
       if (change.type === 'loop-check') void untilPass.check(String((event as { sessionId?: unknown }).sessionId))
@@ -595,6 +598,13 @@ function notify(title: string, body: string, onClick: () => void = () => platfor
   return platform().notificationsSupported() ? platform().notify(title, body, onClick) : undefined
 }
 
+const remote = createRemote({
+  call,
+  terminals: remoteTerminals,
+  agents: async settings => routineAgents((await detect()).found, customAgents(settings[CUSTOM_AGENTS_KEY])),
+  start: async (cwd, agent, text) => (agent === 'claude' ? openClaudeIn(cwd, { prompt: text }) : openAgentIn(call, cwd, agent, { prompt: text })),
+  opened: info => send('term:opened', info),
+})
 const untilPass = createUntilPass({ call })
 const lastTerminals = createLastTerminals(join(DIR, 'open-terminals.json'))
 const folders = createWorkFolders({ call, root: join(DIR, 'worktrees') })

@@ -67,7 +67,7 @@ The app is free. Each agent runs on your own account with its maker, such as a C
 </td>
 <td width="50%" valign="top">
 <h3>Answer from your phone</h3>
-<p>Scan a QR code and the page opens in your phone's browser, with no app to install. Answer questions, allow or deny a command, and tell a finished session what to do next. Telegram works too.</p>
+<p>Scan a QR code to open the page on your phone, and install it on the home screen to use it like an app. Answer questions, allow or deny a command, start a session, and watch a terminal or type into it. Telegram, Discord and Slack work for answers too.</p>
 </td>
 </tr>
 <tr>
@@ -108,7 +108,7 @@ The app is free. Each agent runs on your own account with its maker, such as a C
 - **Questions asked in plain text**: Claude Code sometimes asks in its reply instead of posting a question. Turn on `Find questions asked in plain text too` in Settings > Agents and the app finds such a question and puts it with the ones to answer. Each time a reply that may ask something ends, a small model (Haiku) is called once, on the session's own account. Only sentences that are really in the reply are shown, and they close by themselves when you reply in the terminal. It can miss a question. Off by default.
 - **Sidebar**: each project lists its sessions with a lamp and a word: `To answer`, `Working`, `Done`, `Stopped` or `Ended`. Pick one and its terminal opens; when it asks something, the question sits under the terminal. `Cmd+J` goes to the next session that waits.
 - **Home**: the box for new work comes first. Under it are what you have to answer, the sessions to check on (no activity for more than 5 minutes, at a usage limit, or dropped), what just finished, what is working, the questions you put off and the tasks finished today.
-- **Notifications**: a question, a permission ask, a session that stopped and a session that finished. One you answer anywhere, on the phone, in Telegram or in the terminal, also leaves the notification center.
+- **Notifications**: a question, a permission ask, a session that stopped and a session that finished. One you answer anywhere, on the phone, in a messenger or in the terminal, also leaves the notification center.
 - **New question window**: when a question comes in while you look at another session, a small window at the bottom right lets you answer it or open its session.
 - **Open again**: a Claude Code session that dropped because its terminal closed or the computer restarted opens with `Open again`. A new terminal continues the conversation with `claude --resume`, and the answers kept for it go in once it connects.
 - **Past sessions**: `Records` finds earlier conversations of Claude Code, Codex, Gemini CLI, Qwen Code, Copilot CLI, OpenCode, Cursor CLI and Crush on this computer by title, text, folder or branch, and opens one again with that CLI's own command. Older conversations that Codex has compressed (`.jsonl.zst`) are found too.
@@ -132,8 +132,8 @@ The app is free. Each agent runs on your own account with its maker, such as a C
 - `Let another session answer` in a question's menu hands the question on. Answers for a session at its usage limit are held until the limit resets.
 
 #### While you are away
-- When the app is closed, the screen is locked or there has been no input for 5 minutes, questions, permission asks and finished work go to Telegram and your phone. At your desk, the terminal asks as usual. On macOS a locked screen counts at once; on Windows and Linux you count as away after 5 minutes without input.
-- When you deny a permission ask you can add a reason, and the session gets it and looks for another way. In Telegram, reply to the permission ask with the reason, or to a finished session with what to do next.
+- When the app is closed, the screen is locked or there has been no input for 5 minutes, questions, permission asks and finished work go to your messenger and your phone. At your desk, the terminal asks as usual. On macOS a locked screen counts at once; on Windows and Linux you count as away after 5 minutes without input.
+- When you deny a permission ask you can add a reason, and the session gets it and looks for another way. In a messenger, reply to the permission ask with the reason, or to a finished session with what to do next.
 - Each scheduled prompt names the agent it goes to; if that agent has no session, the app opens its terminal. Runs with nothing to report send no notification.
 
 #### Browser
@@ -286,31 +286,37 @@ Run `pnpm run setup` again if you move the repo folder. `pnpm dist` builds the i
 
 ### Phone access
 
-Answer questions, allow or deny permission asks, see how each session is and tell it what to do next, all in your phone's browser with no app to install.
+From your phone, answer questions, allow or deny permission asks and tell a session what to do next. You can also start a session, read the changed code, stop a session at work, and watch a terminal or type into it. It installs on the home screen and opens like an app.
 
 1. Install [Tailscale](https://tailscale.com) on the computer and the phone and sign in to both with the same account. Tailscale makes a private network between your own devices.
-2. In Settings > Phone access, turn on `Turn on phone access`, choose `Anywhere` and turn on `Open at the Tailscale address`.
+2. In Settings > Phone access, turn on `Turn on phone access`, choose `Anywhere` and turn on `Open the address the phone uses`.
 3. Press `Show a QR code` and scan it with the phone's camera.
 4. Add the page to the home screen: Safari's Share button > Add to Home Screen on iPhone, Chrome's menu (⋮) > Add to Home screen on Android. The first time the iPhone home screen app opens, show a new QR code in the desktop app and type the 8-character code shown next to it.
 
 Press `Turn on` at the top of the page to be notified of questions, permission asks and finished work while you are away. On an iPhone this works in the home screen app.
 
+**Typing into a terminal**: you can watch terminals at any time, but typing is allowed separately. On the computer, press `Allow typing` next to the phone in Settings > Phone access, then open a terminal on the phone within 10 minutes and register your face or fingerprint. The phone checks it each time you open typing, which locks again after 5 minutes without use or 30 minutes in all. Terminals and new sessions need the Switchboard app open on the computer.
+
 <details>
 <summary><b>Without Tailscale on the phone, or on the same Wi-Fi only</b></summary>
 
-- **Tailscale Funnel**: turn on `Accept connections from other Wi-Fi and mobile data` under `Open at the Tailscale address` to open the same HTTPS address to the internet, so the phone works from any network without Tailscale. Allow Funnel for this computer once in the Tailscale admin page (Settings shows the link). Anyone with the address can open the page, but the content is encrypted with a key per phone, so only paired phones can read and answer.
+- **Tailscale Funnel**: turn on `Accept connections from other Wi-Fi and mobile data` under `Open the address the phone uses` to open the same HTTPS address to the internet, so the phone works from any network without Tailscale. Allow Funnel for this computer once in the Tailscale admin page (Settings shows the link). Anyone with the address can open the page, but the content is encrypted with a key per phone, so only paired phones can read and answer.
 - **Same Wi-Fi (HTTP address)**: choose `On the same Wi-Fi` to skip Tailscale. Over this connection you can only pick an answer, deny, or leave it to the terminal. Allowing permission asks, messaging sessions, notes on answers and reasons for a deny need a phone paired over Tailscale HTTPS, because whoever controls the network can swap a page sent over HTTP. A Tailscale IP (`100.x.y.z`) is HTTP too and has the same limits.
 - Each phone pairs on its own; `Disconnect` in Settings removes it. Phones paired with 0.3.5 or earlier must pair again with a QR code for the Tailscale HTTPS address to allow permission asks.
 
 </details>
 
-### Connecting Telegram
+### Connecting a messenger (Telegram, Discord, Slack)
 
-1. Send `/newbot` to `@BotFather` in Telegram to make a bot.
-2. Paste the token into Settings > Answer on Telegram and press `Connect bot`.
-3. Press `Get a link code` and open the link on your phone within 10 minutes, then tap Start. Only that chat is connected.
+In Settings > Answer in a messenger, pick one and follow the steps on the screen to make and connect a bot of your own. Connect more than one and all of them get each message; answer in one and the others show it as answered.
 
-Allowing on Telegram takes a second tap, and requests with masked secrets cannot be allowed there. A button tap that arrives late, after a lost connection, still counts as your answer. An answer after a long quiet spell is handled once, not again and again.
+- **Telegram**: send `/newbot` to `@BotFather` to make a bot and paste the token. Press `Get a link code`, open the link on your phone within 10 minutes and tap Start.
+- **Discord**: make an app on Discord's developer page and paste the token from its Bot menu. Add the bot to a server of yours, then send it the code on the screen as a direct message.
+- **Slack**: `Create the Slack app` opens with every setting filled in. Install the app, paste the bot token (`xoxb-`) and the app token (`xapp-`), then send the code on the screen to the Switchboard app in Slack.
+
+Only the chat that sent the code is connected. This computer connects to the messenger itself, so there is no port to open.
+
+Allowing in a messenger takes a second tap, and requests with masked secrets cannot be allowed there. A button tap that arrives late, after a lost connection, still counts as your answer. An answer after a long quiet spell is handled once, not again and again.
 
 ### Scheduled work
 
@@ -361,21 +367,21 @@ Text sent with this command reaches the session marked as input from a shell, ne
 - **Only signed updates install.** Every release signs its update metadata, and the app checks it with a pinned public key.
 - **Only you allow permission asks.** Allowing needs the app's key (encrypted in the OS keychain), and each allow is signed with it. A session with a shell cannot allow its own request by calling the bridge or editing the database. The app sends its key only to a bridge or terminal host that has proved it holds the key.
 - **Sessions cannot pose as you.** Text from shell commands is marked with its source and fenced, and acting for a session needs the token it got at registration.
-- **Phones**: requests and replies are encrypted with a key per phone (ChaCha20-Poly1305) and cannot be replayed. Only phones paired over Tailscale HTTPS can allow permission asks.
+- **Phones**: requests and replies are encrypted with a key per phone (ChaCha20-Poly1305) and cannot be replayed. Only phones paired over Tailscale HTTPS can allow permission asks. Typing into a terminal takes a phone allowed on the computer and its face or fingerprint check.
 - **Remote approval** shows the command itself and settings such as sandbox off. Requests that cannot be shown in full and commands to run outside the sandbox are asked in the terminal only.
-- **What leaves the computer**: with Telegram connected, questions and permission asks pass through Telegram's servers; phone notifications pass through push servers. Values that look like tokens, passwords typed on a command line, Korean resident registration numbers, card numbers and Korean mobile numbers (all but the last four digits) are masked, and notification content is encrypted so push servers cannot read it. Your account email is masked on screen and sent nowhere.
+- **What leaves the computer**: with a messenger connected, questions and permission asks pass through its servers; phone notifications pass through push servers. Values that look like tokens, passwords typed on a command line, Korean resident registration numbers, card numbers and Korean mobile numbers (all but the last four digits) are masked, and notification content is encrypted so push servers cannot read it. Your account email is masked on screen and sent nowhere.
 
 <details>
 <summary><b>More on security</b></summary>
 
 - The socket and database are 0600 and the folder 0700. On Windows the bridge listens on 127.0.0.1 only and answers only requests with a token made at each start.
-- Permission answers, away status, Telegram settings, scheduled prompts, setting changes and session control are the app's alone. A bridge the mod started first has no key, so the app restarts it once when it opens.
+- Permission answers, away status, messenger settings, scheduled prompts, setting changes and session control are the app's alone. A bridge the mod started first has no key, so the app restarts it once when it opens.
 - Read without the app's key, the screen state masks secrets in permission asks and leaves out terminal keys and session tokens.
 - Answers are typed only into terminals the app opened for that agent, and wait while the CLI shows a confirmation menu; the screen is checked again right before Enter.
 - Sessions' browser tools open only this computer's addresses by default. The scripts behind the browser tools and comments run in a world apart from the page.
 - A dev server command a session adds with `open_in_ide` is shown with its folder for your OK the first time and whenever it changes. Commands with hidden characters are refused.
 - Phone access is closed until you turn it on. Then it accepts only this computer, the private network and Tailscale, and checks the `X-Forwarded-Proto: https` Tailscale serve adds and this computer's HTTPS name. Turning phone access off or stopping the bridge turns Tailscale HTTPS off too. Addresses with many failed requests are blocked for a while.
-- Commands with hidden or text-reordering characters show markers like `[U+202E]` and cannot be allowed from a phone or Telegram.
+- Commands with hidden or text-reordering characters show markers like `[U+202E]` and cannot be allowed from a phone or a messenger.
 - `NODE_OPTIONS` and `--inspect` are blocked in the app executable.
 - When you give an agent a shell, consider blocking `~/.claude-ide` with the Claude Code sandbox.
 - Work logs are deleted after 7 days.
@@ -389,7 +395,7 @@ flowchart LR
   cc["Claude Code"] -- "mod" --> bridge
   cli["Codex, Gemini, ..."] -- "MCP" --> bridge
   cmd["switchboard command"] --> bridge
-  phone["Phone, Telegram"] <--> bridge
+  phone["Phone, messengers"] <--> bridge
   bridge[("Bridge<br/>local socket + SQLite")] <--> app["Switchboard app"]
   app <--> host["Terminal host"]
 ```
@@ -399,7 +405,7 @@ flowchart LR
 
 | Folder | Role |
 | --- | --- |
-| `bridge/` | Local relay server on `~/.claude-ide/bridge.sock` with SQLite. Scheduled runs, Telegram and phone access run here too. |
+| `bridge/` | Local relay server on `~/.claude-ide/bridge.sock` with SQLite. Scheduled runs, messengers and phone access run here too. |
 | `mod/` | The Claude Code mod `ide-bridge`: registers tools, delivers answers into sessions, draws the `/switchboard` pane. |
 | `mcp/` | MCP server (stdio) for other coding CLIs. |
 | `scripts/` | Setup, the `switchboard` command and the release signing script. |
