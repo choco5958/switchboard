@@ -273,7 +273,7 @@ Turn on `Get notifications on this phone` in the home screen app to be notified 
 2. Paste the token into Settings > Answer on Telegram and click Connect bot.
 3. Click Get a link code and open the link on your phone within 10 minutes, then tap Start. Only that chat is connected.
 
-Allowing on Telegram takes a second tap, and requests with masked secrets cannot be allowed there. A button tap that arrives late, after a lost connection, still counts as your answer.
+Allowing on Telegram takes a second tap, and requests with masked secrets cannot be allowed there. A button tap that arrives late, after a lost connection, still counts as your answer. An answer after a long quiet spell is handled once, not again and again.
 
 ### Scheduled prompts
 
