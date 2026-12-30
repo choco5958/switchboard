@@ -174,7 +174,7 @@ Claude Code は mod で、ほかの CLI はアプリがその実行にだけ付�
 | --- | --- |
 | `a`、`b`、`1`、`2` | 選択肢を選ぶ |
 | `Enter` | 送る |
-| `H` を 2 回 | 保留 |
+| `H` を 2 回 | 保留 (押し続けても 1 回と数えます) |
 | `M` | メモを入力 (`Cmd+Enter` で送信、`Esc` で抜ける) |
 | `Cmd+K` (Windows と Linux は `Ctrl+K`) | 検索 |
 | `Cmd+,` (Windows と Linux は `Ctrl+,`) | 設定 |

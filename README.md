@@ -174,7 +174,7 @@ Add any other CLI in Settings > Agent CLIs with its command and how it connects.
 | --- | --- |
 | `a`, `b`, `1`, `2` | Pick an option |
 | `Enter` | Send |
-| `H` twice | Hold |
+| `H` twice | Hold (a key held down counts as one press) |
 | `M` | Add a note (`Cmd+Enter` sends, `Esc` leaves) |
 | `Cmd+K` (`Ctrl+K` on Windows and Linux) | Find |
 | `Cmd+,` (`Ctrl+,` on Windows and Linux) | Settings |

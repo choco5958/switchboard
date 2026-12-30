@@ -174,7 +174,7 @@ Claude Code는 mod로, 다른 CLI는 앱이 그 실행에만 붙이는 연결 �
 | --- | --- |
 | `a`, `b`, `1`, `2` | 선택지 고르기 |
 | `Enter` | 보내기 |
-| `H` 두 번 | 보류 |
+| `H` 두 번 | 보류 (길게 누른 것은 한 번으로 셉니다) |
 | `M` | 메모 입력 (`Cmd+Enter` 보내기, `Esc` 나가기) |
 | `Cmd+K` (Windows, Linux는 `Ctrl+K`) | 찾기 |
 | `Cmd+,` (Windows, Linux는 `Ctrl+,`) | 설정 |

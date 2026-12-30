@@ -174,7 +174,7 @@ Claude Code 通过 mod 连接，其他 CLI 通过应用只为该次运行附加�
 | --- | --- |
 | `a`、`b`、`1`、`2` | 选择选项 |
 | `Enter` | 发送 |
-| 按两次 `H` | 暂缓 |
+| 按两次 `H` | 暂缓 (长按只算一次) |
 | `M` | 输入备注 (`Cmd+Enter` 发送，`Esc` 退出) |
 | `Cmd+K` (Windows 和 Linux 为 `Ctrl+K`) | 查找 |
 | `Cmd+,` (Windows 和 Linux 为 `Ctrl+,`) | 设置 |
