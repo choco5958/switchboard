@@ -7,7 +7,8 @@ test('a search finds a section by its title, its line or a row in it, every word
   expect(sectionMatches(find('settings-safety'), '')).toBe(true)
   expect(sectionMatches(find('settings-safety'), 'Codex')).toBe(true)
   expect(sectionMatches(find('settings-theme'), 'Codex')).toBe(false)
-  expect(sectionMatches(find('settings-telegram'), 'telegram')).toBe(true)
+  expect(sectionMatches(find('settings-messenger'), 'telegram')).toBe(true)
+  expect(sectionMatches(find('settings-messenger'), 'slack')).toBe(true)
 })
 
 test('a link names a section, or gets the first one', () => {

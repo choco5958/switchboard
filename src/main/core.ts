@@ -311,7 +311,7 @@ function scheduleScan(): void {
 // reconnect). On loss the app shows the bridge as down at once, restarts it and
 // subscribes again.
 // Away from the desk: the screen locked, or no keyboard and mouse for five minutes. The
-// bridge writes to Telegram only then (bridge/telegram.ts); an old report counts as away.
+// bridge writes to a messenger only then (bridge/chat.ts); an old report counts as away.
 const AWAY_IDLE_SECONDS = 300
 function reportPresence(): void {
   void platform().idleState(AWAY_IDLE_SECONDS).then(state =>

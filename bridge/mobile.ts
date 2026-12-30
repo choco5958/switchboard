@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { maskSecrets } from '../src/shared/pageLog.ts'
 import { fromB64, fromUtf8, open, seal, toB64, utf8 } from './mobile/aead.js'
 import { sendPush, validSubscription, type PushMessage, type Subscription, type VapidKeys } from './push.ts'
-import { hasHidden, showHidden } from './telegram.ts'
+import { hasHidden, shortCode, showHidden } from './chat.ts'
 
 export const MOBILE_PORT = 47390
 // How far a request's time may be from the bridge's (the page corrects its clock with GET /time).
@@ -260,7 +260,6 @@ const CLAIMS_AGAIN = 30
 const DOMAIN_MS = 5 * 60_000
 // A phone paired with the QR code or the code has this long to come once; after that the pairing goes.
 const PAIR_MS = 10 * 60_000
-const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 // How long a start tries for a port still held, as by the bridge an update replaces.
 const BIND_MS = 10_000
 // How long a bridge on its way out waits to turn Tailscale HTTPS off.
@@ -329,10 +328,7 @@ function perMinute(max: number, now: () => number): (key: string) => boolean {
   }
 }
 
-export function newPairCode(): string {
-  const bytes = randomBytes(8)
-  return Array.from(bytes, b => CODE_LETTERS[b % CODE_LETTERS.length]).join('')
-}
+export const newPairCode = shortCode
 
 export function createMobile(options: {
   db: DatabaseSync

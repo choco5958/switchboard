@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBridge, listen } from './server.ts'
-import { allowsHere, approvalMessage, createTelegram, hasHidden, questionMessage, replyAnswer, showHidden } from './telegram.ts'
+import { allowsHere, approvalMessage, hasHidden, questionMessage, replyAnswer, showHidden } from './chat.ts'
+import { createTelegram } from './telegram.ts'
 
 // A fake Telegram: getMe, sendMessage, editMessageText and answerCallbackQuery are recorded;
 // getUpdates hands out what the test queued, then holds briefly as long polling does.
@@ -125,7 +126,7 @@ test('a finished session says so with the start of its answer, and a reply is it
   assert.match(told.body.text, /고쳤습니다/)
   assert.ok(!told.body.text.includes('sk-ant-api03-abcdefghij'))
   // Kept once Telegram has answered, a moment after the message is out.
-  const kept = () => bridge.db.prepare("select message_id from telegram_done where session_id = 'tg-done'").get() as { message_id: number } | undefined
+  const kept = () => bridge.db.prepare("select cast(message_id as integer) as message_id from chat_messages where about = 'done' and ref = 'tg-done'").get() as { message_id: number } | undefined
   await until(() => kept() !== undefined)
   const id = kept()!.message_id
   queued.push({ message: { message_id: 60, chat: { id: 42, type: 'private' }, from: { id: 42 }, text: '배송비에도 적용해 줘', reply_to_message: { message_id: id } } })
@@ -313,12 +314,12 @@ test('a new token never leaves two polling loops, even when the old one slept af
     secret: key => secrets.get(key) ?? null,
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
-    sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
+    pendingApprovals: () => [], approval: () => undefined, answerApproval: () => false,
+    sent: () => null, save: () => undefined, find: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
   })
   telegram.start()
   await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal((await telegram.setToken('1:NEW')).ok, true)
+  assert.equal((await telegram.setToken({ token: '1:NEW' })).ok, true)
   // Long past the old loop's sleep: had it woken and polled again, two would run at once.
   await new Promise(resolve => setTimeout(resolve, 200))
   telegram.start()
@@ -355,8 +356,8 @@ test('update numbers that start again lower are still confirmed, so no update is
     secret: key => secrets.get(key) ?? null,
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
-    sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
+    pendingApprovals: () => [], approval: () => undefined, answerApproval: () => false,
+    sent: () => null, save: () => undefined, find: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
   })
   telegram.start()
   push(900_000_000, 'first')
@@ -391,8 +392,8 @@ test('a poll whose connection went silent is given up, and the next one is heard
     secret: key => secrets.get(key) ?? null,
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
-    sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined,
+    pendingApprovals: () => [], approval: () => undefined, answerApproval: () => false,
+    sent: () => null, save: () => undefined, find: () => null, instruct: () => 'gone', changed: () => undefined,
     log: text => said.push(text),
   })
   telegram.start()

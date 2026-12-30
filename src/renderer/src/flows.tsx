@@ -86,16 +86,16 @@ function awaySkipped(): boolean {
   }
 }
 
-// Answering away from the desk, by phone or Telegram: told once there is a session to answer, and
+// Answering away from the desk, by phone or messenger: told once there is a session to answer, and
 // gone once one of them is on or the person closes it (remembered on this computer only).
 export function AwayTip() {
   const [skipped, setSkipped] = useState(awaySkipped)
-  // Told only once it is known that neither is on, so it never comes and goes.
+  // Told only once it is known that none is on, so it never comes and goes.
   const [off, setOff] = useState(false)
   useEffect(() => {
     if (skipped) return
-    void Promise.all([window.ide.bridge('GET', '/telegram'), window.ide.bridge('GET', '/mobile')]).then(
-      ([telegram, mobile]) => setOff(telegram.ok && mobile.ok && telegram.json.paired !== true && mobile.json.enabled !== true),
+    void Promise.all(['/telegram', '/discord', '/slack', '/mobile'].map(path => window.ide.bridge('GET', path))).then(
+      replies => setOff(replies.every(reply => reply.ok && reply.json.paired !== true && reply.json.enabled !== true)),
       () => undefined,
     )
   }, [skipped])
@@ -114,8 +114,8 @@ export function AwayTip() {
       <Button size="sm" onClick={() => openSettings('settings-mobile')}>
         {t('home.awayPhone')}
       </Button>
-      <Button size="sm" onClick={() => openSettings('settings-telegram')}>
-        {t('home.awayTelegram')}
+      <Button size="sm" onClick={() => openSettings('settings-messenger')}>
+        {t('home.awayMessenger')}
       </Button>
       <IconButton icon="close" size="sm" label={t('home.awayClose')} onClick={skip} />
     </aside>

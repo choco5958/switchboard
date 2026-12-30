@@ -43,7 +43,11 @@ import {
 } from './peer.ts'
 import { ROUTINE_FAIL_LIMIT, nextRun, parseSchedule, type Schedule } from './schedule.ts'
 import { SLEEP_LOOK_MS, sleepClock } from './asleep.ts'
+import { type ChatAbout, type ChatDeps, type ChatHandle, type ChatService } from './chat.ts'
+import { DISCORD_API, createDiscord } from './discord.ts'
+import { SLACK_API, createSlack } from './slack.ts'
 import { TELEGRAM_API, createTelegram } from './telegram.ts'
+import type { Connect } from './chatSocket.ts'
 import { MOBILE_PORT, createMobile, type Run, type TailscaleMode } from './mobile.ts'
 import { makeVapidKeys, type PushMessage, type VapidKeys } from './push.ts'
 import { DICTS, agoText, approvalQuestion, eventKindLabel, labelled, lengthText, listed, nodeOwnerLabel, nodeStatusLabel, resolveLang, setLang, stageLabel, tIn, type Key, type Lang, type Vars } from '../src/shared/i18n/index.ts'
@@ -241,10 +245,12 @@ create table if not exists approvals (
   status text not null default 'pending', via text not null default '', request_key text not null default '',
   created_at integer not null, answered_at integer
 );
-create table if not exists telegram_approvals (approval_id integer primary key, message_id integer not null);
-create table if not exists telegram_messages (question_id integer primary key, message_id integer not null, created_at integer not null);
--- The message that said a session finished: a reply to it is that session's next instruction.
-create table if not exists telegram_done (message_id integer primary key, session_id text not null, created_at integer not null);
+-- The messages of the messengers (chat.ts): which question, permission ask or finished session
+-- each was about. A reply to one, or a press on it, comes back with its id.
+create table if not exists chat_messages (
+  service text not null, message_id text not null, about text not null, ref text not null, created_at integer not null,
+  primary key (service, message_id)
+);
 create table if not exists waits (
   id integer primary key, session_id text not null, note text not null,
   created_at integer not null, fired_at integer, closed_at integer, payload text not null default ''
@@ -408,6 +414,10 @@ export function systemLocale(): string {
 // `asleep`: when the computer last woke (bridge/asleep.ts); the tests name the moment.
 export type BridgeOptions = {
   telegramApi?: string
+  discordApi?: string
+  slackApi?: string
+  // The messengers' connections (chatSocket.ts); tests stand in for them.
+  chatConnect?: Connect
   fetch?: typeof fetch
   token?: string
   appKey?: string
@@ -419,13 +429,13 @@ export type BridgeOptions = {
 }
 
 // What only the person may do, through the app: answer a permission ask, say they are away,
-// set up Telegram or phones, schedule prompts, change settings, control sessions and read their
+// set up a messenger or phones, schedule prompts, change settings, control sessions and read their
 // transcripts and the code a task changed. Any program of the same user reaches the bridge, a session with a shell too;
 // without the app's key these refuse. Answers to decision questions, messages and waits stay
 // open to the switchboard command, and the session reads what comes that way as from a shell
 // command, fenced, never as the person's (outboxText, deliveryText, waitText).
 export function appOnly(method: string, path: string): boolean {
-  if (path === '/telegram' || path.startsWith('/telegram/') || path === '/app/check') return true
+  if (/^\/(telegram|discord|slack)(\/|$)/.test(path) || path === '/app/check') return true
   // Phones: turning them on, pairing and the view they read (bridge/mobile.ts).
   if (path === '/mobile' || path.startsWith('/mobile/')) return true
   if (method === 'GET') return /^\/commands\/\d+$/.test(path) || /^\/tasks\/\d+\/changes$/.test(path) || path === '/sessions/changes'
@@ -543,6 +553,16 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   db.exec('update routines set enabled = 0 where enabled = 1 and next_at is null')
   // Indexes for what runs on every delivery, timer tick and /state, made after the columns
   // above exist: without them each of these reads the whole table.
+  // Up to 0.4.0 the Telegram messages had three tables of their own; what still waits keeps its message.
+  if (db.prepare("select 1 from sqlite_master where name = 'telegram_messages'").get()) {
+    db.exec(`
+      insert or ignore into chat_messages select 'telegram', cast(message_id as text), 'question', cast(question_id as text), created_at from telegram_messages;
+      drop table telegram_messages;
+    `)
+    for (const [table, about, ref, at] of [['telegram_approvals', 'approval', 'approval_id', String(Date.now())], ['telegram_done', 'done', 'session_id', 'created_at']] as const)
+      if (db.prepare('select 1 from sqlite_master where name = ?').get(table))
+        db.exec(`insert or ignore into chat_messages select 'telegram', cast(message_id as text), '${about}', cast(${ref} as text), ${at} from ${table}; drop table ${table};`)
+  }
   db.exec(`
     create index if not exists outbox_session on outbox (session_id, delivered);
     create index if not exists outbox_group on outbox (group_key);
@@ -561,7 +581,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     create index if not exists approvals_session on approvals (session_id, status);
     create index if not exists commands_session on commands (session_id, done_at);
     create index if not exists waits_session on waits (session_id);
-    create index if not exists telegram_messages_message on telegram_messages (message_id);
+    create index if not exists chat_messages_ref on chat_messages (service, about, ref);
   `)
 
   // Writes that belong together land together or not at all: a crash between two statements
@@ -700,14 +720,14 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   }
 
   // `shell`: answered without the app's key (switchboard answer); the session is told so.
-  const answerQuestion = (q: QuestionRow, choice: string | null, memo: string | null, via: 'app' | 'telegram' | 'shell' = 'app') => {
+  const answerQuestion = (q: QuestionRow, choice: string | null, memo: string | null, via: 'app' | ChatService | 'shell' = 'app') => {
     db.prepare(
       "update questions set status = 'answered', choice = ?, memo = ?, answered_at = ?, delivered = 0, answered_from = ? where id = ?",
     ).run(choice, memo, now(), via === 'shell' ? 'shell' : '', q.id)
     logEvent(q.session_id, '답함', `Q${q.id} ${choice ? `(${choice})` : say('history.memo')} ${q.question}`, q.task_title)
     changed('questions')
     pushDeliveries(q.session_id)
-    if (via !== 'telegram') telegram.answeredElsewhere(q, choice, memo)
+    for (const [name, chat] of chats) if (via !== name) chat.answeredElsewhere(q, choice, memo)
   }
 
   let shuttingDown = false
@@ -715,7 +735,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   // A permission answer the bridge gave, sealed with the app's key (HMAC over the ask and the
   // decision). A program of the same user that writes 'allow' into the database has no key to
   // seal it with, and the mod is told to ask in the terminal instead (approvalStatus). Without
-  // a key (a bridge a mod started) nothing is sealed, and nothing could answer allow but Telegram.
+  // a key (a bridge a mod started) nothing is sealed, and nothing could answer allow but a messenger.
   // A deny's note is sealed with it: words written into the database by anything else never
   // reach the session as the person's.
   const sealOf = (id: number, decision: string, note = ''): string =>
@@ -726,7 +746,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     row.status === 'deny' && row.note && (options.appKey === undefined || sameSecret(row.seal, sealOf(row.id, 'deny', row.note))) ? row.note : ''
 
   // A permission ask answered once, from wherever it was first. `note`: words for the session
-  // with a deny, from the person (the app, a phone, Telegram: answers are theirs only, appOnly).
+  // with a deny, from the person (the app, a phone, a messenger: answers are theirs only, appOnly).
   const answerApproval = (row: ApprovalRow, decision: 'allow' | 'deny' | 'terminal' | 'expired', via: string, event?: Key, note = ''): boolean => {
     const kept = decision === 'deny' ? note.trim().slice(0, APPROVAL_NOTE_MAX) : ''
     const result = db
@@ -736,7 +756,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     const key = event ?? ({ allow: 'bridge.event.approvalAllow', deny: 'bridge.event.approvalDeny', terminal: 'bridge.event.approvalTerminal', expired: 'bridge.event.approvalExpired' } as const)[decision]
     logEvent(row.session_id, '권한', say(key, { id: row.id, tool: row.tool }))
     changed('approvals')
-    if (via !== 'telegram') telegram.approvalClosed(row, decision)
+    for (const [name, chat] of chats) if (via !== name) chat.approvalClosed(row, decision)
     approvalSeen.delete(row.id)
     for (const wake of approvalWaiters.get(row.id) ?? []) wake()
     return true
@@ -771,14 +791,14 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   approvalSweep.unref()
 
   // The person's presence at the desk, from the app (POST /presence): away when the app is
-  // closed, its report is old, or it says so (screen locked, idle). Telegram writes only then.
+  // closed, its report is old, or it says so (screen locked, idle). The messengers write only then.
   let presence = { away: false, at: 0 }
   const away = () => watchers.size === 0 || presence.away || now() - presence.at > 90_000
   const setting = (key: string): unknown => {
     const row = stmt('select value from settings where key = ?').get(key) as { value: string } | undefined
     return row ? JSON.parse(row.value) : undefined
   }
-  // What the person calls a session on a phone or in Telegram: its name, else its project's.
+  // What the person calls a session on a phone or in a messenger: its name, else its project's.
   const titleOf = (sessionId: string): string => {
     const row = stmt('select project, name, topic, asked from sessions where id = ?').get(sessionId) as (SessionNames & { project: string }) | undefined
     return sessionName(row) || row?.project || sessionId
@@ -788,8 +808,9 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     if (value === null) db.prepare('delete from secrets where key = ?').run(key)
     else db.prepare('insert into secrets (key, value) values (?, ?) on conflict (key) do update set value = excluded.value').run(key, value)
   }
-  const telegram = createTelegram({
-    api: options.telegramApi ?? TELEGRAM_API,
+  // The messengers the person may answer from: the same questions, asks and finished work go to
+  // each one that is linked, and an answer in one closes the message in the others.
+  const chatDeps = (service: ChatService): ChatDeps => ({
     fetch: options.fetch ?? fetch,
     secret,
     setSecret,
@@ -799,7 +820,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     question: id => db.prepare('select * from questions where id = ?').get(id) as QuestionRow | undefined,
     answer: (id, choice, memo) => {
       const q = db.prepare('select * from questions where id = ?').get(id) as QuestionRow | undefined
-      if (q && q.status !== 'answered') answerQuestion(q, choice, memo, 'telegram')
+      if (q && q.status !== 'answered') answerQuestion(q, choice, memo, service)
     },
     hold: id => {
       const q = db.prepare('select * from questions where id = ?').get(id) as QuestionRow | undefined
@@ -808,11 +829,17 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       logEvent(q.session_id, '보류', `Q${id} ${q.question}`, q.task_title)
       changed('questions')
     },
-    sentMessage: id => (db.prepare('select message_id from telegram_messages where question_id = ?').get(id) as { message_id: number } | undefined)?.message_id ?? null,
-    saveMessage: (id, messageId) => db.prepare('insert or replace into telegram_messages (question_id, message_id, created_at) values (?, ?, ?)').run(id, messageId, now()),
-    questionOf: messageId => (db.prepare('select question_id from telegram_messages where message_id = ?').get(messageId) as { question_id: number } | undefined)?.question_id ?? null,
-    saveDone: (messageId, sessionId) => db.prepare('insert or replace into telegram_done (message_id, session_id, created_at) values (?, ?, ?)').run(messageId, sessionId, now()),
-    doneOf: messageId => (db.prepare('select session_id from telegram_done where message_id = ?').get(messageId) as { session_id: string } | undefined)?.session_id ?? null,
+    pendingApprovals: () => db.prepare("select * from approvals where status = 'pending' order by id").all() as ApprovalRow[],
+    approval: id => db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow | undefined,
+    answerApproval: (id, decision, note) => {
+      const row = db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow | undefined
+      return row ? answerApproval(row, decision, service, undefined, note) : false
+    },
+    sent: (about, ref) =>
+      (db.prepare('select message_id from chat_messages where service = ? and about = ? and ref = ? order by created_at desc limit 1').get(service, about, ref) as { message_id: string } | undefined)?.message_id ?? null,
+    save: (about, ref, messageId) =>
+      db.prepare('insert or replace into chat_messages (service, message_id, about, ref, created_at) values (?, ?, ?, ?, ?)').run(service, messageId, about, ref, now()),
+    find: messageId => (db.prepare('select about, ref from chat_messages where service = ? and message_id = ?').get(service, messageId) as { about: ChatAbout; ref: string } | undefined) ?? null,
     instruct: (sessionId, text) => {
       if (!db.prepare('select 1 from sessions where id = ?').get(sessionId)) return 'gone'
       db.prepare("insert into outbox (session_id, kind, text, created_at, from_app) values (?, '메시지', ?, ?, 1)").run(sessionId, text, now())
@@ -821,18 +848,14 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       pushDeliveries(sessionId)
       return liveSessions().includes(sessionId) ? 'sent' : 'later'
     },
-    pendingApprovals: () => db.prepare("select * from approvals where status = 'pending' order by id").all() as ApprovalRow[],
-    approval: id => db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow | undefined,
-    answerApproval: (id, decision, note) => {
-      const row = db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow | undefined
-      return row ? answerApproval(row, decision, 'telegram', undefined, note) : false
-    },
-    approvalMessage: id => (db.prepare('select message_id from telegram_approvals where approval_id = ?').get(id) as { message_id: number } | undefined)?.message_id ?? null,
-    saveApprovalMessage: (id, messageId) => db.prepare('insert or replace into telegram_approvals (approval_id, message_id) values (?, ?)').run(id, messageId),
-    approvalOf: messageId => (db.prepare('select approval_id from telegram_approvals where message_id = ?').get(messageId) as { approval_id: number } | undefined)?.approval_id ?? null,
-    changed: () => changed('telegram'),
+    changed: () => changed(service),
     log: text => console.log(text),
   })
+  const chats = new Map<ChatService, ChatHandle>([
+    ['telegram', createTelegram({ ...chatDeps('telegram'), api: options.telegramApi ?? TELEGRAM_API })],
+    ['discord', createDiscord({ ...chatDeps('discord'), api: options.discordApi ?? DISCORD_API, connect: options.chatConnect })],
+    ['slack', createSlack({ ...chatDeps('slack'), api: options.slackApi ?? SLACK_API, connect: options.chatConnect })],
+  ])
 
   // The answer a session gave to a question the person forwarded to it. The person may have
   // answered first; then the late answer only closes the forward.
@@ -1238,7 +1261,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   const topics = new Map<string, string>()
 
   // A turn that ended with nothing left for the person to answer: the session is done, and says so
-  // in the app, on the phones and in Telegram, with the first part of its last answer. Until it works
+  // in the app, on the phones and in the messengers, with the first part of its last answer. Until it works
   // again; in memory, as activity is.
   const finished = new Map<string, { at: number; said: string; stopped?: boolean }>()
   // Sessions kept at a command until it passes; the app runs it (src/main/untilPass.ts) and says how it goes.
@@ -1324,7 +1347,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     if (!away() || setting('notifyDone') === false) return
     const title = say(stopped ? 'notice.stopped' : 'notice.done', { session: titleOf(sessionId) })
     void notifyPhones({ title, body: saidLine(maskSecrets(said)), tag: `s${sessionId}`, tab: 'sessions' })
-    telegram.finished(sessionId, title, said)
+    for (const chat of chats.values()) chat.finished(sessionId, title, said)
   }
 
   // Sessions whose delivery stream is open: the mod's, or the app's for a CLI in its terminal.
@@ -1382,7 +1405,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   // ended subagents go after 7 days; events keep the newest 5000; commands a session
   // never picked up go once it has not been seen for a day. After KEEP_MS: finished
   // scheduled runs (the newest RUNS_KEPT of each routine stay, for stopIfFailing), answered
-  // permission asks, fired or closed waits, Telegram's message ids of closed questions,
+  // permission asks, fired or closed waits, the messengers' message ids of closed questions,
   // messages for a session that never came back, and then that session itself.
   const KEEP_MS = 30 * DAY
   const RUNS_KEPT = 20
@@ -1412,13 +1435,13 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
          where n > ? and status not in ('waiting', 'sent') and coalesce(finished_at, created_at) < ?)`,
     ).run(RUNS_KEPT, old)
     db.prepare("delete from approvals where status != 'pending' and coalesce(answered_at, created_at) < ?").run(old)
-    db.prepare('delete from telegram_approvals where approval_id not in (select id from approvals)').run()
+    db.prepare("delete from chat_messages where about = 'approval' and cast(ref as integer) not in (select id from approvals)").run()
     db.prepare(
       `delete from waits where coalesce(fired_at, closed_at) < ?
        and id not in (select wait_id from outbox where wait_id is not null and delivered = 0)`,
     ).run(old)
-    db.prepare("delete from telegram_messages where created_at < ? and question_id not in (select id from questions where status in ('pending', 'held'))").run(old)
-    db.prepare('delete from telegram_done where created_at < ?').run(at - 7 * DAY)
+    db.prepare("delete from chat_messages where about = 'question' and created_at < ? and cast(ref as integer) not in (select id from questions where status in ('pending', 'held'))").run(old)
+    db.prepare("delete from chat_messages where about = 'done' and created_at < ?").run(at - 7 * DAY)
     // A session gone for KEEP_MS that nothing still waits on or for. The newest session of each
     // project stays: the app takes the project's folder from it (src/shared/projects.ts).
     db.prepare(
@@ -1464,7 +1487,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     60_000,
   )
   releasing.unref()
-  telegram.start()
+  for (const chat of chats.values()) chat.start()
   guarded('routines', () => tickRoutines())()
   const routineTimer = setInterval(guarded('routines', () => tickRoutines()), 30_000)
   routineTimer.unref()
@@ -1659,7 +1682,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   })
   phonesChanged = mobile.changed
   const notifyPhones = (message: PushMessage) => (shuttingDown ? Promise.resolve(0) : mobile.notify(message).catch(() => 0))
-  // The person just left the desk: one notification for what already waits, as Telegram sends it.
+  // The person just left the desk: one notification for what already waits, as the messengers send it.
   // Sent once for the same things waiting: locking the screen and then quitting the app tell nothing new.
   let lastAway = ''
   const phonesAway = async () => {
@@ -1727,11 +1750,11 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       watchers.add(res)
       req.on('close', () => {
         watchers.delete(res)
-        // The app closed: the person is away from it, and what waits goes to Telegram. Its loops
+        // The app closed: the person is away from it, and what waits goes to the messengers. Its loops
         // ended with it; one that only lost this stream tells them again (untilPass.ts).
         if (watchers.size === 0) {
           loops.clear()
-          telegram.away()
+          for (const chat of chats.values()) chat.away()
           void phonesAway().catch(() => undefined)
         }
       })
@@ -1741,7 +1764,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     if (method === 'GET' && path === '/presence') return send(res, 200, { away: away() })
 
     // A Claude Code permission ask while the person is away (the mod's tool.check hook):
-    // it waits for an answer here, from the app or Telegram. 'terminal' hands it back to
+    // it waits for an answer here, from the app or a messenger. 'terminal' hands it back to
     // the terminal's dialog; a session that drops takes its asks with it ('expired').
     if (method === 'POST' && path === '/approvals') {
       const body = await readJson(req)
@@ -1751,7 +1774,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       const requestKey = str(body.requestKey)
       const tool = str(body.tool).slice(0, 200)
       // Kept as it is (this database is the person's own): the app shows exactly what would run.
-      // Telegram gets it masked, and then offers no allow (bridge/telegram.ts).
+      // A messenger gets it masked, and then offers no allow (bridge/chat.ts).
       const summary = str(body.summary).slice(0, 4000)
       // The same call sent again; the same key with another tool or summary is another ask, so
       // an answer is never taken for a call the person did not see.
@@ -1766,7 +1789,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       )
       logEvent(sessionId, '권한', `A${id} ${tool}: ${maskSecrets(summary.split('\n')[0]?.slice(0, 160) ?? '')}`)
       changed('approvals')
-      telegram.approvalPosted(db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow)
+      for (const chat of chats.values()) chat.approvalPosted(db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow)
       // The tool and the project only: what would run stays off the lock screen.
       if (away()) void notifyPhones({ title: say('notice.approval', { session: titleOf(sessionId) }), body: tool, tag: `a${id}`, tab: 'answer' })
       return send(res, 200, { id })
@@ -1828,13 +1851,12 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       const wasAway = away()
       presence = { away: body.away === true, at: now() }
       if (!wasAway && away()) {
-        telegram.away()
+        for (const chat of chats.values()) chat.away()
         void phonesAway().catch(() => undefined)
       }
       return send(res, 200, { away: away() })
     }
 
-    // Telegram (bridge/telegram.ts), from the app's settings. The token never leaves the bridge.
     // Phones (bridge/mobile.ts): on or off, pairing one, forgetting one, and what a phone reads.
     if (method === 'GET' && path === '/mobile') return send(res, 200, { ...(await mobile.status()), enabled: mobileSetting().enabled })
     if (method === 'POST' && path === '/mobile') {
@@ -1886,24 +1908,29 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     }
     if (method === 'GET' && path === '/mobile/view') return send(res, 200, phoneView())
 
-    if (method === 'GET' && path === '/telegram') return send(res, 200, telegram.status())
-    if (method === 'POST' && path === '/telegram/token') {
+    // The messengers (bridge/chat.ts), from the app's settings. Their tokens never leave the bridge.
+    const [, service, act] = path.match(/^\/(telegram|discord|slack)(?:\/(token|pair|unpair|test))?$/) ?? []
+    const chat = chats.get(service as ChatService)
+    if (chat && method === 'GET' && !act) return send(res, 200, chat.status())
+    if (chat && method === 'POST' && act === 'token') {
       const body = await readJson(req)
-      const value = body.token === null ? null : str(body.token).trim()
-      if (value !== null && !/^\d+:[A-Za-z0-9_-]{20,}$/.test(value)) return send(res, 400, { error: say('telegram.badToken') })
-      const result = await telegram.setToken(value)
-      changed('telegram')
-      return send(res, result.ok ? 200 : 400, result.ok ? telegram.status() : { error: result.error })
+      // `app`: Slack's second token, for its connection.
+      const value = body.token === null ? null : { token: str(body.token).trim(), app: str(body.app).trim() }
+      const bad = value && chat.badToken(value)
+      if (bad) return send(res, 400, { error: say(bad) })
+      const result = await chat.setToken(value)
+      changed(service!)
+      return send(res, result.ok ? 200 : 400, result.ok ? chat.status() : { error: result.error })
     }
-    if (method === 'POST' && path === '/telegram/pair') return send(res, 200, await telegram.pair())
-    if (method === 'POST' && path === '/telegram/unpair') {
-      telegram.unpair()
-      changed('telegram')
-      return send(res, 200, telegram.status())
+    if (chat && method === 'POST' && act === 'pair') return send(res, 200, await chat.pair())
+    if (chat && method === 'POST' && act === 'unpair') {
+      chat.unpair()
+      changed(service!)
+      return send(res, 200, chat.status())
     }
-    if (method === 'POST' && path === '/telegram/test') {
+    if (chat && method === 'POST' && act === 'test') {
       try {
-        await telegram.test()
+        await chat.test()
         return send(res, 200, { ok: true })
       } catch (error) {
         return send(res, 400, { error: String(error instanceof Error ? error.message : error) })
@@ -2121,7 +2148,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       const posted = db.prepare('select * from questions where id = ?').get(id) as QuestionRow
       // A question found in the answer comes a little after the turn's end: the session waits, it is not done.
       unfinish(sessionId)
-      telegram.posted(posted)
+      for (const chat of chats.values()) chat.posted(posted)
       if (away()) void notifyPhones({ title: say('notice.question', { session: titleOf(sessionId) }), body: cut(maskSecrets(posted.question), 160), tag: `q${id}`, tab: 'answer' })
       return send(res, 200, { id })
     }
@@ -2136,7 +2163,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       const memo = say('bridge.foundContinued')
       for (const q of open) {
         stmt("update questions set status = 'answered', choice = null, memo = ?, answered_at = ?, delivered = 1 where id = ?").run(memo, now(), q.id)
-        telegram.answeredElsewhere(q, null, memo)
+        for (const chat of chats.values()) chat.answeredElsewhere(q, null, memo)
       }
       if (open.length > 0) changed('questions')
       return send(res, 200, { withdrawn: open.length })
@@ -3069,7 +3096,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     if (closed) return stopped
     closed = true
     shuttingDown = true
-    telegram.stop()
+    for (const chat of chats.values()) chat.stop()
     stopped = mobile.shutdown()
     clearInterval(pruning)
     clearInterval(releasing)
@@ -3286,7 +3313,7 @@ if (import.meta.main) {
   const appKey = await keyFromStdin()
   const bridge = createBridge(defaultDbPath(), undefined, { token, appKey })
   // Stopped from outside (the app quitting or replacing it, a kill, Ctrl-C): the database
-  // closes first, so the WAL is folded in and Telegram and the phone server stop cleanly.
+  // closes first, so the WAL is folded in and the messengers and the phone server stop cleanly.
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.once(signal, () => void bridge.close().finally(() => process.exit(0)))
   }

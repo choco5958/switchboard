@@ -962,10 +962,13 @@ details[open] > summary .agent-card-open { transform: rotate(180deg); }
 .account-rename { width: 12em; }
 .account-add { display: flex; justify-content: flex-end; padding: var(--sp-3) 0 var(--sp-4); }
 
-/* Telegram and the phone */
+/* The messengers and the phone */
+.messenger-pick { margin-bottom: var(--sp-4); }
+.messenger-code { align-items: center; }
+.messenger-code code { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-lg, 18px); letter-spacing: 0.08em; user-select: all; }
 .telegram-steps { padding-left: var(--sp-5); }
 .telegram-steps li + li { margin-top: var(--sp-1); }
-.telegram-token { display: flex; gap: var(--sp-2); width: 100%; }
+.telegram-token { display: flex; flex-wrap: wrap; gap: var(--sp-2); width: 100%; }
 .mobile-add { width: 100%; }
 .mobile-add .input { flex: 1; min-width: 160px; }
 .mobile-shown { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-5); }

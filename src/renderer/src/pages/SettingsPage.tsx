@@ -4,7 +4,7 @@ import { LANGS, isLang, resolveLang, t, type Key } from '../../../shared/i18n'
 import { useToast } from '../parts'
 import { AgentSettings } from './AgentSettings'
 import { AccountsSection } from './AccountsSection'
-import { TelegramSection } from './TelegramSection'
+import { MessengerSection } from './MessengerSection'
 import { MobileSection } from './MobileSection'
 import { UpdateSection } from './UpdateSection'
 import { saveSetting } from '../settings'
@@ -32,7 +32,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     title: 'settings.groupAnswer',
     sections: [
       { id: 'settings-notify', title: 'settings.notify', hint: 'settings.notifyHint', words: ['settings.notifyDone', 'settings.notifyTest'] },
-      { id: 'settings-telegram', title: 'telegram.title', hint: 'telegram.hint', more: 'telegram.hintMore', words: ['telegram.connectBot', 'telegram.getCode'] },
+      { id: 'settings-messenger', title: 'chat.title', hint: 'chat.hint', more: 'chat.hintMore', words: ['telegram.connectBot', 'telegram.getCode'] },
       { id: 'settings-mobile', title: 'mobile.title', hint: 'mobile.hint', more: 'mobile.hintMore', words: ['mobile.enable', 'mobile.whereWifi', 'mobile.whereAny', 'mobile.devices'] },
     ],
   },
@@ -214,7 +214,7 @@ export function SettingsPage({ section = FIRST_SECTION, settings = {}, theme }: 
   const devMenu = settings.devMenu === true
 
   const shown = ALL.find(s => s.id === sectionOf(section))!
-  const bands = ['settings-theme', 'settings-mobile', 'settings-telegram', 'settings-agents', 'settings-accounts', 'settings-safety', 'settings-keys'].includes(shown.id)
+  const bands = ['settings-theme', 'settings-mobile', 'settings-messenger', 'settings-agents', 'settings-accounts', 'settings-safety', 'settings-keys'].includes(shown.id)
   const body = (): ReactNode => {
     switch (shown.id) {
       case 'settings-theme':
@@ -245,8 +245,8 @@ export function SettingsPage({ section = FIRST_SECTION, settings = {}, theme }: 
         )
       case 'settings-notify':
         return <NotifySection on={settings.notifyDone !== false} onChange={on => void save('notifyDone', on ? null : false)} />
-      case 'settings-telegram':
-        return <TelegramSection />
+      case 'settings-messenger':
+        return <MessengerSection />
       case 'settings-mobile':
         return <MobileSection />
       case 'settings-agents':
