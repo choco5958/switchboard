@@ -124,7 +124,10 @@ test('a finished session says so with the start of its answer, and a reply is it
   const told = sent('sendMessage').find(c => c.body.text?.startsWith('끝남: '))!
   assert.match(told.body.text, /고쳤습니다/)
   assert.ok(!told.body.text.includes('sk-ant-api03-abcdefghij'))
-  const id = (bridge.db.prepare("select message_id from telegram_done where session_id = 'tg-done'").get() as { message_id: number }).message_id
+  // Kept once Telegram has answered, a moment after the message is out.
+  const kept = () => bridge.db.prepare("select message_id from telegram_done where session_id = 'tg-done'").get() as { message_id: number } | undefined
+  await until(() => kept() !== undefined)
+  const id = kept()!.message_id
   queued.push({ message: { message_id: 60, chat: { id: 42, type: 'private' }, from: { id: 42 }, text: '배송비에도 적용해 줘', reply_to_message: { message_id: id } } })
   await until(() => sent('sendMessage').some(c => /다시 열리면 전합니다/.test(c.body.text)))
   const next = bridge.db.prepare("select text, from_app from outbox where session_id = 'tg-done'").get() as { text: string; from_app: number }
