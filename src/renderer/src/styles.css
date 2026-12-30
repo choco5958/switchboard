@@ -649,6 +649,41 @@ h3 { font-size: var(--fs-md); margin: var(--sp-3) 0 6px; color: var(--quiet); fo
 .transcript-line pre { margin: 2px 0 0; white-space: pre-wrap; font: var(--fs-sm)/var(--lh) var(--sans); }
 .transcript-line.role-user pre { color: var(--quiet); }
 
+/* The code a task changed: files at the left, before and after side by side */
+.changes-scrim { padding-top: 5vh; }
+.changes { width: min(1400px, 96vw); height: 88vh; max-height: 88vh; padding: var(--sp-4); }
+.changes-body { display: flex; gap: var(--sp-3); flex: 1; min-height: 0; margin-top: var(--sp-3); }
+.changes-files { width: 240px; flex: none; margin: 0; padding: 0; list-style: none; overflow: auto; }
+.changes-file {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--sp-2); width: 100%; padding: 6px var(--sp-2);
+  border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: var(--fs-sm)/var(--lh) var(--sans); text-align: left; cursor: pointer;
+}
+.changes-file:hover { background: var(--panel-2); }
+.changes-file.on { background: var(--panel-2); box-shadow: var(--sel-bar); }
+.changes-name, .changes-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-count { font-size: var(--fs-xs); white-space: nowrap; }
+.changes-dir { grid-column: 1 / -1; font-size: var(--fs-xs); }
+.changes-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.changes-scroll { flex: 1; min-height: 0; overflow: auto; border: var(--bw) solid var(--line); border-radius: var(--r-md); background: var(--bg); }
+.changes-scroll > p, .changes-scroll > .btn { margin: var(--sp-3); }
+.changes-ask { display: grid; gap: 6px; justify-items: end; margin-top: var(--sp-2); }
+.changes-ask label { justify-self: start; }
+.changes-ask .input { width: 100%; }
+.changes-hint { margin: var(--sp-2) 0 0; }
+.diff { width: 100%; table-layout: fixed; border-collapse: collapse; font: var(--fs-sm)/var(--lh) var(--mono); }
+.diff td { padding: 0; border: 0; vertical-align: top; }
+.diff-col-n { width: 52px; }
+.diff-n button { width: 100%; padding: 0 var(--sp-2) 0 0; border: 0; background: none; color: var(--quiet); font: inherit; text-align: right; cursor: pointer; }
+.diff .diff-code { padding: 0 var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; cursor: pointer; }
+.diff .diff-old { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.diff .diff-now { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.diff mark { color: inherit; border-radius: 2px; }
+.diff-old mark { background: color-mix(in srgb, var(--bad) 38%, transparent); }
+.diff-now mark { background: color-mix(in srgb, var(--good) 38%, transparent); }
+.diff .diff-code.on { outline: var(--focus-ring); outline-offset: -2px; }
+.diff-none { background: var(--panel-2); }
+.diff-gap td { padding: 2px var(--sp-3); background: var(--panel); color: var(--quiet); font: var(--fs-xs)/var(--lh) var(--sans); }
+
 /* Command palette */
 .palette { max-height: 60vh; }
 .palette-input {

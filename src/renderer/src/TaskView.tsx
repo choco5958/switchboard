@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Agent, CommandKind, GraphNode, LogEvent, Question, Session, Task, TermInfo } from '../../shared/types'
+import { TaskChanges } from './TaskChanges'
 import { WorkerLane } from './WorkerLane'
 import { ago, clock, layoutGraph, reviewLoops, stageCounts } from './model'
 import { AgentBadge, NumberBadge, ResumeButton, onPress } from './parts'
@@ -55,6 +56,7 @@ export function TaskView({
   useEffect(() => () => onSelectNode?.(null), [onSelectNode])
   // The dock's terminals, to find the one this task's session runs in (taskInfo.ts terminalOf).
   const [terms, setTerms] = useState<TermInfo[]>([])
+  const [changes, setChanges] = useState<{ nodeId?: number } | null>(null)
   useEffect(() => {
     void window.ide.termList().then(setTerms)
     const changed = (event: Event) => setTerms((event as CustomEvent<TermInfo[]>).detail)
@@ -96,6 +98,16 @@ export function TaskView({
         </Badge>
         <span className="spacer" />
         <span className="quiet small">{t('taskView.updated', { ago: ago(task.updated_at) })}</span>
+        {task.tracked === 1 && (
+          <Button size="sm" onClick={() => setChanges({})}>
+            {t('changes.title')}
+          </Button>
+        )}
+        {selectedNode?.worktree && (
+          <Button size="sm" onClick={() => setChanges({ nodeId: selectedNode.id })}>
+            {t('changes.nodeTitle')}
+          </Button>
+        )}
         {terminal && (
           <Button size="sm" title={t('taskView.toTerminalTitle')} onClick={() => window.dispatchEvent(new CustomEvent(SHOW_TERMINAL, { detail: terminal.id }))}>
             <Icon name="dock" size="sm" />
@@ -261,6 +273,9 @@ export function TaskView({
             ))}
           </div>
         </>
+      )}
+      {changes && (
+        <TaskChanges taskId={task.id} nodeId={changes.nodeId} sessionId={task.session_id} taskTitle={task.title} live={session !== undefined} onClose={() => setChanges(null)} />
       )}
     </div>
   )

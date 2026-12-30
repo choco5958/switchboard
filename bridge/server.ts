@@ -11,6 +11,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { AddressInfo } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { changedFiles, forkOf, patchOf, pruneStores, topOf, treeOf } from './changes.ts'
 import { debugRoutes } from './debug.ts'
 import { APP_HEADER, PROVE_PATH, SESSION_HEADER, bridgeProof, curlConfigFile, endpointFile, ideDir, usesTcp } from './endpoint.ts'
 import type { Activity } from '../src/shared/stall.ts'
@@ -200,6 +201,11 @@ create table if not exists nodes (
   round integer not null default 1, note text not null default '',
   updated_at integer not null,
   unique (task_id, key)
+);
+-- The folder's files when a task was registered and when it ended, as git trees (bridge/changes.ts).
+create table if not exists task_trees (
+  task_id integer primary key, top text not null, base text not null, since integer not null,
+  ended text, until integer
 );
 create table if not exists routines (
   id integer primary key, project text not null, cwd text not null, name text not null,
@@ -403,7 +409,7 @@ export type BridgeOptions = {
 
 // What only the person may do, through the app: answer a permission ask, say they are away,
 // set up Telegram or phones, schedule prompts, change settings, control sessions and read their
-// transcripts. Any program of the same user reaches the bridge, a session with a shell too;
+// transcripts and the code a task changed. Any program of the same user reaches the bridge, a session with a shell too;
 // without the app's key these refuse. Answers to decision questions, messages and waits stay
 // open to the switchboard command, and the session reads what comes that way as from a shell
 // command, fenced, never as the person's (outboxText, deliveryText, waitText).
@@ -411,7 +417,7 @@ export function appOnly(method: string, path: string): boolean {
   if (path === '/telegram' || path.startsWith('/telegram/') || path === '/app/check') return true
   // Phones: turning them on, pairing and the view they read (bridge/mobile.ts).
   if (path === '/mobile' || path.startsWith('/mobile/')) return true
-  if (method === 'GET') return /^\/commands\/\d+$/.test(path)
+  if (method === 'GET') return /^\/commands\/\d+$/.test(path) || /^\/tasks\/\d+\/changes$/.test(path)
   return (
     /^\/approvals\/\d+\/answer$/.test(path) ||
     path === '/presence' ||
@@ -451,6 +457,8 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     ['number', 'integer'],
     ['archived_at', 'integer'],
     ['restored_at', 'integer'],
+    // 1: its folder was kept at the start, so what changed since can be shown (task_trees).
+    ['tracked', 'integer not null default 0'],
   ])
   addColumns('sessions', [['usage', "text not null default '{}'"]])
   addColumns('questions', [['turn_id', "text not null default ''"]])
@@ -1099,6 +1107,38 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
 
   // Answer to Q2: a task's stage is the first stage that still has an unfinished
   // node; with every staged node finished it is 완료. Tasks without staged nodes keep theirs.
+  const storeRoot = join(dirname(dbPath), 'changes')
+  const storeOf = (kind: 'task' | 'node', id: number) => join(storeRoot, `${kind}-${id}`)
+  // Keeps the folder of a task just registered, and again when the task ends; a task taken up
+  // again goes on from its first start. In the background, one look at a time for each task: a
+  // folder that is no repository, or a git that fails, only means there is nothing to show.
+  const looking = new Map<number, Promise<void>>()
+  const keepFolder = (taskId: number, fresh = false): void => {
+    const look = async () => {
+      const task = db.prepare('select t.stage, s.cwd from tasks t join sessions s on s.id = t.session_id where t.id = ?').get(taskId) as { stage: string; cwd: string } | undefined
+      const kept = db.prepare('select top, ended from task_trees where task_id = ?').get(taskId) as { top: string; ended: string | null } | undefined
+      if (!task) return
+      if (!kept) {
+        const at = now()
+        const top = fresh && existsSync(task.cwd) ? await topOf(task.cwd) : null
+        const base = top && (await treeOf(top, storeOf('task', taskId)))
+        if (!base) return
+        db.prepare('insert or ignore into task_trees (task_id, top, base, since) values (?, ?, ?, ?)').run(taskId, top, base, at)
+        db.prepare('update tasks set tracked = 1 where id = ?').run(taskId)
+        changed('tasks')
+      } else if (task.stage !== '완료') {
+        if (kept.ended) db.prepare('update task_trees set ended = null, until = null where task_id = ?').run(taskId)
+      } else if (!kept.ended) {
+        const at = now()
+        const ended = await treeOf(kept.top, storeOf('task', taskId))
+        if (ended) db.prepare('update task_trees set ended = ?, until = ? where task_id = ?').run(ended, at, taskId)
+      }
+    }
+    const next = (looking.get(taskId) ?? Promise.resolve()).then(look).catch(() => undefined)
+    looking.set(taskId, next)
+    void next.then(() => looking.get(taskId) === next && looking.delete(taskId))
+  }
+
   const syncStage = (taskId: number) => {
     const rows = db.prepare('select stage, status from nodes where task_id = ? and stage is not null').all(taskId) as {
       stage: string
@@ -1113,6 +1153,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     }
     if (task.stage === open) return
     db.prepare('update tasks set stage = ?, updated_at = ? where id = ?').run(open, now(), taskId)
+    keepFolder(taskId)
     logEvent(task.session_id, '단계', say('bridge.event.stage', { from: stageLabel(task.stage, langNow()), to: stageLabel(open, langNow()) }), task.title)
     changed('tasks')
   }
@@ -1220,6 +1261,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
        and not exists (select 1 from routine_runs r where r.session_id = sessions.id and r.status in ('waiting', 'sent'))
        and exists (select 1 from sessions newer where newer.project = sessions.project and newer.last_seen > sessions.last_seen)`,
     ).run(old, live)
+    pruneStores(storeRoot, 30, at)
     // The WAL folds back into the database and shrinks (journal_size_limit).
     db.exec('pragma wal_checkpoint(TRUNCATE);')
   }
@@ -1797,9 +1839,37 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         if (str(body.status) === '보관') db.prepare('update tasks set archived_at = coalesce(archived_at, ?) where id = ?').run(t, saved.id)
         logEvent(sessionId, '작업', `${title}: ${[stage && stageLabel(stage, langNow()), str(body.now)].filter(Boolean).join(', ') || say('bridge.event.updated')}`, title)
         return db.prepare('select * from tasks where session_id = ? and title = ?').get(sessionId, title)
-      })
+      }) as { id: number }
       changed('tasks')
+      keepFolder(row.id, !existing)
       return send(res, 200, row)
+    }
+
+    // The code a task changed (bridge/changes.ts): the files, or with `path` one file's patch.
+    // `node`: that node's worktree instead, since its branch left the main one.
+    const changesOf = method === 'GET' ? path.match(/^\/tasks\/(\d+)\/changes$/) : null
+    if (changesOf) {
+      const id = Number(changesOf[1])
+      const query = (name: string) => url.searchParams.get(name) ?? ''
+      await looking.get(id)
+      const none = () => send(res, 404, { error: say('bridge.noChanges') })
+      const nodeId = Number(query('node'))
+      const node = nodeId ? (stmt('select worktree from nodes where id = ? and task_id = ?').get(nodeId, id) as { worktree: string | null } | undefined) : undefined
+      const kept = nodeId ? undefined : (stmt('select * from task_trees where task_id = ?').get(id) as { top: string; base: string; since: number; ended: string | null; until: number | null } | undefined)
+      const folder = nodeId ? node?.worktree : kept?.top
+      const top = folder && existsSync(folder) ? await topOf(folder) : null
+      if (!top) return none()
+      const store = nodeId ? storeOf('node', nodeId) : storeOf('task', id)
+      try {
+        if (query('path')) return send(res, 200, await patchOf(top, store, query('base'), query('now'), query('path'), query('from')))
+        const base = kept ? kept.base : await forkOf(top)
+        const latest = kept?.ended ?? (await treeOf(top, store))
+        if (!base || !latest) return none()
+        return send(res, 200, { top, base, now: latest, since: kept?.since ?? null, until: kept?.until ?? null, files: await changedFiles(top, store, base, latest) })
+      } catch {
+        // The store was cleared, or the repository lost what it held then.
+        return none()
+      }
     }
 
     if (method === 'POST' && path === '/questions') {

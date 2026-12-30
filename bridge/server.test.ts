@@ -1,8 +1,8 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { request } from 'node:http'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { tmpdir } from 'node:os'
@@ -125,6 +125,41 @@ test('questions found in an answer close when the person goes on in the terminal
   assert.deepEqual((await call('POST', '/deliveries/take', { sessionId: 'fnd-1' })).json.items, [])
   assert.equal((await call('POST', `/questions/${open}/answer`, { choice: 'a' })).status, 409)
   assert.equal((await call('POST', '/questions/withdraw', { sessionId: 'fnd-1' })).json.withdrawn, 0)
+})
+
+test('a task keeps its folder, and shows what changed until it ended', async () => {
+  const repo = join(dir, 'changed-repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'a.txt'), 'one\n')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  await call('POST', '/sessions', { id: 'chg-1', cwd: repo })
+  const { json: task } = await call('POST', '/tasks', { sessionId: 'chg-1', title: '바꾸기', stage: '작업' })
+  const tracked = async () => (await call('GET', '/state')).json.tasks.find((t: { id: number }) => t.id === task.id).tracked === 1
+  await eventually(tracked)
+  const files = async () => (await call('GET', `/tasks/${task.id}/changes`)).json.files.map((f: { path: string }) => f.path)
+  assert.deepEqual(await files(), [])
+  writeFileSync(join(repo, 'a.txt'), 'two\n')
+  const { json } = await call('GET', `/tasks/${task.id}/changes`)
+  assert.deepEqual(json.files.map((f: { path: string }) => f.path), ['a.txt'])
+  assert.equal(json.until, null)
+  const one = await call('GET', `/tasks/${task.id}/changes?base=${json.base}&now=${json.now}&path=a.txt`)
+  assert.match(one.json.patch, /\n-one\n\+two\n/)
+  assert.equal((await call('GET', `/tasks/${task.id}/changes?base=--output=x&now=${json.now}&path=a.txt`)).status, 404)
+  // What comes after the end is not the task's, until it is taken up again.
+  await call('POST', '/tasks', { sessionId: 'chg-1', title: '바꾸기', stage: '완료' })
+  await call('GET', `/tasks/${task.id}/changes`)
+  writeFileSync(join(repo, 'later.txt'), 'x\n')
+  assert.deepEqual(await files(), ['a.txt'])
+  await call('POST', '/tasks', { sessionId: 'chg-1', title: '바꾸기', stage: '작업' })
+  assert.deepEqual(await files(), ['a.txt', 'later.txt'])
+  // A task whose folder is no repository, and one that is not there.
+  await call('POST', '/sessions', { id: 'chg-2', cwd: '/work/none' })
+  const { json: plain } = await call('POST', '/tasks', { sessionId: 'chg-2', title: '저장소 아님' })
+  assert.equal((await call('GET', `/tasks/${plain.id}/changes`)).status, 404)
+  assert.equal((await call('GET', '/tasks/999999/changes')).status, 404)
 })
 
 test('a session reports what its turn is doing', async () => {

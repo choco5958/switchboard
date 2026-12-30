@@ -44,7 +44,12 @@ export type Task = {
   number: number
   archived_at: number | null
   restored_at: number | null
+  tracked?: number // 1: what changed in its folder since it was registered can be shown
 }
+
+export type ChangedFile = { path: string; from?: string; how: 'added' | 'deleted' | 'changed' | 'renamed'; added: number; removed: number; binary: boolean }
+// base and now are git trees kept by the bridge (bridge/changes.ts); until: when a finished task ended.
+export type TaskChanges = { top: string; base: string; now: string; since: number | null; until: number | null; files: ChangedFile[] }
 
 export type Agent = {
   id: string

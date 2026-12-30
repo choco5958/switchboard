@@ -119,6 +119,7 @@ const EVENT_KIND_KEYS: Record<string, Key> = {
   로그: 'eventKind.log',
   에이전트: 'eventKind.agent',
   '화면 코멘트': 'eventKind.comment',
+  '코드 코멘트': 'eventKind.codeComment',
   '직접 입력': 'eventKind.typed',
   세션메시지: 'eventKind.peer',
   예약: 'eventKind.routine',
