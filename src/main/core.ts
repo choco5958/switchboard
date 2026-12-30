@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:f
 import { execFile, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { BridgeState, Reply, WorktreeCheck } from '../shared/types'
+import type { BridgeState, Reply } from '../shared/types'
 import { sharedStart, watchBridge } from './bridgeWatch'
 import { registerAccount } from './account'
 import { accountPaths, accountRuns, accountUsageOf, freeAccount, registerAccounts } from './accounts'
@@ -33,6 +33,7 @@ import { CLOSE_TERMINALS_KEY } from '../shared/agents'
 import { hostBuilds } from './termClient'
 import { hostDir } from './termProtocol'
 import { platform } from './platform'
+import { checkWorktree } from './worktreeCheck'
 
 const DIR = join(homedir(), '.claude-ide')
 // Where the bridge is: a Unix socket, or TCP with a token on Windows (bridge/endpoint.ts).
@@ -379,18 +380,7 @@ function run(command: string, args: string[], cwd?: string): Promise<{ code: num
 const ORCA = '/Applications/Orca.app/Contents/Resources/bin/orca'
 
 // Answer to Q11: before removing a worktree, show what would be lost.
-ipcMain.handle('worktree:check', async (_e, path: string, branch: string): Promise<WorktreeCheck> => {
-  if (!existsSync(path)) return { exists: false, changed: [], unpushed: 0, merged: false, base: '' }
-  const status = await run('git', ['status', '--porcelain'], path)
-  const changed = status.out ? status.out.split('\n').map(line => line.slice(3)) : []
-  const head = await run('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], path)
-  const base = head.code === 0 && head.out ? head.out : 'main'
-  const upstream = await run('git', ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], path)
-  const against = upstream.code === 0 ? upstream.out : base
-  const ahead = await run('git', ['rev-list', '--count', `${against}..${branch}`], path)
-  const merged = await run('git', ['merge-base', '--is-ancestor', branch, base], path)
-  return { exists: true, changed, unpushed: Number(ahead.out) || 0, merged: merged.code === 0, base }
-})
+ipcMain.handle('worktree:check', (_e, path: string, branch: string) => checkWorktree(path, branch))
 
 ipcMain.handle('worktree:remove', async (_e, nodeId: number, path: string, force: boolean): Promise<Reply> => {
   const orca = existsSync(ORCA) ? ORCA : 'orca'

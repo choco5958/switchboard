@@ -153,6 +153,10 @@ export type WorktreeCheck = {
   unpushed: number // commits not on the upstream (or on the base when there is none)
   merged: boolean // branch reachable from the base branch
   base: string
+  kept: string[] // ignored files that are only here (an .env of its own)
+  loose: number // commits on a detached HEAD that no branch or tag holds
+  users: string[] | null // programs whose current folder is in it; null when that could not be read
+  unread: boolean // something above could not be read whole
 }
 
 export type Reply = { ok: boolean; status: number; json: Record<string, unknown> }

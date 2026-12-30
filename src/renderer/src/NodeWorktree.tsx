@@ -22,7 +22,9 @@ export function NodeWorktree({ node }: { node: GraphNode }) {
     setBusy(false)
   }
 
-  const risky = check !== null && check.exists && (check.changed.length > 0 || (!check.merged && check.unpushed > 0))
+  const loses =
+    check !== null && check.exists && (check.changed.length > 0 || (!check.merged && check.unpushed > 0) || check.kept.length > 0 || check.loose > 0 || check.unread)
+  const risky = loses || (check !== null && check.exists && (check.users === null || check.users.length > 0))
 
   const remove = async () => {
     if (risky && !armed) return setArmed(true)
@@ -48,11 +50,18 @@ export function NodeWorktree({ node }: { node: GraphNode }) {
           </li>
           <li className={check.merged ? 'good' : 'warn'}>{check.merged ? t('taskView.merged', { base: check.base }) : t('taskView.notMerged', { base: check.base })}</li>
           <li className={check.unpushed > 0 ? 'warn' : 'good'}>{t('taskView.unpushed', { n: check.unpushed })}</li>
+          {check.loose > 0 && <li className="bad">{t('taskView.loose', { n: check.loose })}</li>}
+          {check.kept.length > 0 && <li className="bad">{`${t('taskView.kept', { n: check.kept.length })}: ${check.kept.slice(0, 5).join(', ')}`}</li>}
+          {check.users === null && <li className="warn">{t('taskView.usersUnread')}</li>}
+          {check.users !== null && check.users.length > 0 && (
+            <li className="warn">{`${t('taskView.users', { n: check.users.length })}: ${check.users.slice(0, 5).join(', ')}`}</li>
+          )}
+          {check.unread && <li className="bad">{t('taskView.unread')}</li>}
         </ul>
       )}
       {check && (
         <Button size="sm" variant={armed ? 'danger' : 'default'} disabled={busy || message !== ''} onClick={() => void remove()}>
-          {armed ? t('taskView.removeAnyway') : t('taskView.remove')}
+          {armed ? t(loses ? 'taskView.removeAnyway' : 'taskView.removeInUse') : t('taskView.remove')}
         </Button>
       )}
       {message && <p className="small">{message}</p>}
