@@ -86,16 +86,6 @@ export function sessionFor<T extends SessionLike>(chosen: string, sessions: T[],
   return list.find(s => s.id === chosen) ?? list[0]
 }
 
-function sameFolder(a: string, b: string): boolean {
-  const trim = (p: string) => p.replace(/\/+$/, '')
-  return !!a && !!b && trim(a) === trim(b)
-}
-
-export function whereTo(session: SessionLike, target?: DevTarget): string {
-  if (target && sameFolder(session.cwd, target.repo)) return t('debug.whereSameRepo', { id: session.id.slice(0, 8) })
-  return t('debug.whereProject', { project: session.project, id: session.id.slice(0, 8) })
-}
-
 // Why a page did not load, in words; the Chromium code stays visible beside it.
 export function failureReason(code: string): string {
   if (code === 'ERR_CONNECTION_REFUSED') return t('debug.fail.refused')

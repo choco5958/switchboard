@@ -22,7 +22,7 @@ test('stored numbers and q ids are the same answers', () => {
 })
 
 test('the toast names the answers and counts messages', () => {
-  assert.equal(toastText([{ id: 'q6', text: '' }, { id: 'm2', text: '' }]), 'Q6 답, IDE 메시지 1건을 세션에 넣었습니다')
+  assert.equal(toastText([{ id: 'q6', text: '' }, { id: 'm2', text: '' }]), 'Q6 답, 메시지 1건을 세션에 넣었습니다')
 })
 
 test('a delivery that mentions a command event stays a delivery', () => {

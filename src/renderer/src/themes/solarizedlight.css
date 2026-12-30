@@ -3,7 +3,7 @@
    The accents are darkened (blue #2073ae, cyan #207c75, green #5f6e00, yellow #826200, red #c62421 and so on)
    so that base3 badge text and the state colours reach 4.5:1; base01 becomes #556a71 for the same reason. */
 [data-theme='solarizedlight'] {
-  --task-0: #2073ae; --task-1: #207c75; --task-2: #687700; --task-3: #8b6900; --task-4: #c8337c; --task-5: #6368b4;
+  color-scheme: light;
   --bg: #fdf6e3;
   --panel: #eee8d5;
   --panel-2: #f6efdc;
@@ -27,7 +27,8 @@
   --term-12: #839496; --term-13: #6c71c4; --term-14: #93a1a1; --term-15: #fdf6e3;
   --term-cursor: #586e75;
   --term-selection: #eee8d5;
-  --tab-indicator: inset 0 -2px 0 var(--accent);
+  --float: #fdf6e3;
+  --seg-on: #fdf6e3;
   --scrim: rgba(0, 43, 54, 0.25);
   --shadow-pop: 0 6px 20px rgba(0, 43, 54, 0.15);
   --shadow-modal: 0 20px 60px rgba(0, 43, 54, 0.2);

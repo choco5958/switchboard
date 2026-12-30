@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { t, type Key } from '../../../shared/i18n'
 import type { UpdateStatus } from '../../../shared/types'
-import { Button, Notice } from '../ui'
+import { Button, Notice, SettingRow } from '../ui'
 
 const RELEASES_URL = 'https://github.com/choco5958/switchboard/releases/latest'
 
@@ -37,51 +37,53 @@ export function UpdateSection() {
   }, [load])
   if (!status)
     return (
-      <div className="settings-update">
+      <div className="setting-block">
         {loadError ? (
           <Notice
             tone="error"
             action={
-              <Button size="sm" className="load-retry" onClick={load}>
+              <Button size="sm" onClick={load}>
                 {t('common.retry')}
               </Button>
             }
           >
-            <span className="small">{t('updates.loadFailed', { error: loadError })}</span>
+            {t('updates.loadFailed', { error: loadError })}
           </Notice>
         ) : (
-          <p className="quiet small">{t('common.loading')}</p>
+          <p className="quiet">{t('common.loading')}</p>
         )}
       </div>
     )
   const { state } = status
   const busy = state === 'checking' || state === 'downloading'
-  const checkedAt = status.checkedAt ? new Date(status.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+  const checkedAt = status.checkedAt ? new Date(status.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+  const byHand = state === 'off' || state === 'manual' || state === 'refused' || state === 'error'
   return (
-    <div className="settings-update">
-      <p className="small">{t('updates.current', { version: status.version })}</p>
-      <p className="quiet small" role="status">
-        {t(SAYS[state], { version: status.latest ?? '', time: checkedAt, error: status.error ?? '' })}
-      </p>
-      <div className="settings-actions">
-        {state === 'ready' ? (
-          <Button variant="primary" onClick={() => void window.ide.updateInstall()}>
-            {t('update.installNow')}
+    <SettingRow
+      title={t('updates.current', { version: status.version })}
+      hint={
+        <span role="status">
+          {t(SAYS[state], { version: status.latest ?? '', time: checkedAt, error: status.error ?? '' })}
+          {(state === 'idle' || state === 'latest') && ` ${t('updates.auto')}`}
+        </span>
+      }
+    >
+      {byHand && (
+        <Button variant={state === 'off' || state === 'manual' ? 'default' : 'ghost'} onClick={() => window.open(RELEASES_URL)}>
+          {t('updates.releases')}
+        </Button>
+      )}
+      {state === 'ready' ? (
+        <Button variant="primary" onClick={() => void window.ide.updateInstall()}>
+          {t('update.installNow')}
+        </Button>
+      ) : (
+        state !== 'off' && (
+          <Button disabled={busy} onClick={() => void window.ide.updateCheck().then(setStatus)}>
+            {t('updates.check')}
           </Button>
-        ) : (
-          state !== 'off' && (
-            <Button disabled={busy} onClick={() => void window.ide.updateCheck().then(setStatus)}>
-              {t('updates.check')}
-            </Button>
-          )
-        )}
-        {(state === 'off' || state === 'manual' || state === 'refused' || state === 'error') && (
-          <Button variant="link" size="sm" onClick={() => window.open(RELEASES_URL)}>
-            {t('updates.releases')}
-          </Button>
-        )}
-      </div>
-      {state !== 'off' && <p className="quiet small">{t('updates.auto')}</p>}
-    </div>
+        )
+      )}
+    </SettingRow>
   )
 }

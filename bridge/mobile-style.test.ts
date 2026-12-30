@@ -1,13 +1,13 @@
 // The phone page's colours and sizes (bridge/mobile/style.css): every text it draws reads at
 // 4.5:1 or more against what it sits on, every control border and mark at 3:1, in the dark and
-// the light theme; the dark tokens it shares with the desktop default theme are the same values;
+// the light theme; the tokens it shares with the desktop's two default themes are the same values;
 // and no text is smaller than 13px.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const css = readFileSync(new URL('./mobile/style.css', import.meta.url), 'utf8')
-const desktop = readFileSync(new URL('../src/renderer/src/themes/a3.css', import.meta.url), 'utf8')
+const desktop = (theme: string) => readFileSync(new URL(`../src/renderer/src/themes/${theme}.css`, import.meta.url), 'utf8')
 
 // The custom properties of the first block that `opener` starts.
 function tokens(source: string, opener: RegExp): Record<string, string> {
@@ -55,21 +55,17 @@ const MARK = 3
 const PAIRS: [string, string, string, number, string][] = [
   ...['--bg', '--panel', '--panel-2'].flatMap(bg => [
     ['--text', bg, bg, TEXT, 'text'],
-    ['--quiet', bg, bg, TEXT, 'quiet text: meta, tabs, chips, footer'],
-    ['--edge', bg, bg, MARK, 'control borders'],
-    ['--accent', bg, bg, MARK, 'focus ring, chosen tab, recommended option'],
+    ['--quiet', bg, bg, TEXT, 'quiet text: a session line, tabs, footer'],
+    ['--warn', bg, bg, TEXT, '.row .under.ask, .small.warn'],
+    ['--bad', bg, bg, TEXT, '.row .under.stopped, .btn.deny, .notice.bad, .banner'],
+    ['--edge', bg, bg, MARK, 'control borders, a lamp at rest'],
+    ...['--lamp-ask', '--lamp-work', '--lamp-done', '--lamp-bad'].map(lamp => [lamp, bg, bg, MARK, '.dot'] as const),
+    ['--accent', bg, bg, TEXT, 'focus ring, the word on a recommended option'],
   ] as [string, string, string, number, string][]),
-  ['--accent-ink', '--accent-soft', '--panel', TEXT, '.chip.accent'],
-  ['--accent-ink', '--panel-2', '--panel-2', TEXT, '.option .key'],
-  ['--on-accent', '--accent', '--accent', TEXT, '.btn.primary, .count, .option.picked'],
-  ['--good', '--panel-2', '--panel-2', TEXT, '.chip.good'],
-  ['--good', '--panel', '--panel', MARK, '.dot.on'],
-  ['--warn', '--panel-2', '--panel-2', TEXT, '.chip.warn'],
-  ['--warn', '--panel', '--panel', TEXT, '.small.warn'],
-  ['--bad', '--panel-2', '--panel-2', TEXT, '.btn.deny, .notice.bad'],
-  ['--bad', '--bg', '--bg', TEXT, '.banner'],
+  ['--bg', '--text', '--text', TEXT, '.btn.primary'],
+  ['--on-accent', '--accent', '--accent', TEXT, '.option.picked'],
   ['--on-good', '--good', '--good', TEXT, '.btn.allow'],
-  ['--on-warn', '--warn', '--warn', TEXT, '.btn.armed'],
+  ['--on-warn', '--warn', '--warn', TEXT, '.btn.armed, .count.lit'],
 ]
 
 for (const [name, scheme] of [['dark', dark], ['light', light]] as const) {
@@ -83,10 +79,13 @@ for (const [name, scheme] of [['dark', dark], ['light', light]] as const) {
   })
 }
 
-test('phone page, dark: the tokens it shares with the desktop default theme have its values', () => {
-  const a3 = tokens(desktop, /:where\(:root\)/)
-  for (const name of ['--bg', '--panel', '--panel-2', '--line', '--text', '--quiet', '--accent', '--accent-soft', '--on-accent', '--good', '--warn', '--bad']) {
-    assert.equal(dark[name], a3[name], name)
+test("phone page: the tokens it shares with the desktop's default themes have their values", () => {
+  const SHARED = ['--bg', '--panel', '--panel-2', '--line', '--text', '--quiet', '--accent', '--accent-soft', '--on-accent', '--good', '--warn', '--bad', '--on-good', '--on-warn']
+  for (const [scheme, theme, opener] of [[dark, 'a3', /:where\(:root\)/], [light, 'a3light', /^\[data-theme='a3light'\]\s*\{/m]] as const) {
+    const own = tokens(desktop(theme), opener)
+    for (const name of SHARED) assert.equal(scheme[name], own[name]?.replace(/\s*\/\*.*/, ''), `${theme} ${name}`)
+    assert.equal(scheme['--edge'], own['--line-strong'], theme)
+    for (const lamp of ['ask', 'work', 'done', 'bad']) if (own[`--lamp-${lamp}`]) assert.equal(scheme[`--lamp-${lamp}`], own[`--lamp-${lamp}`], `${theme} ${lamp}`)
   }
 })
 

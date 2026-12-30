@@ -1,5 +1,5 @@
 import type { GraphNode, Option, Question, Session, Task } from '../../shared/types'
-import { agoText } from '../../shared/i18n'
+import { agoText, lengthText, t } from '../../shared/i18n'
 import { isClaude, resumableId } from '../../shared/agents'
 
 export const STAGES = ['요구', '설계', '작업', '완료'] as const
@@ -20,24 +20,6 @@ export function queueOf(questions: Question[]): { pending: Question[]; held: Que
     pending: questions.filter(q => q.status === 'pending').sort(byAge),
     held: questions.filter(q => q.status === 'held').sort(byAge),
   }
-}
-
-// After the current question leaves the queue, select the next one in line.
-export function nextAfter(questions: Question[], currentId: number | null): number | null {
-  const { pending } = queueOf(questions)
-  const open = pending.filter(q => q.id !== currentId)
-  if (open.length === 0) return null
-  return (open.find(q => currentId !== null && q.id > currentId) ?? open[0])?.id ?? null
-}
-
-export function tasksByProject(tasks: Task[]): [string, Task[]][] {
-  const groups = new Map<string, Task[]>()
-  for (const task of tasks) {
-    const list = groups.get(task.project) ?? []
-    list.push(task)
-    groups.set(task.project, list)
-  }
-  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
 }
 
 export type KeyAction =
@@ -92,6 +74,11 @@ export function ago(ts: number, now = Date.now()): string {
   return agoText(now - ts)
 }
 
+// How long since then, as a length: "3분", "2시간".
+export function forTime(ts: number, now = Date.now()): string {
+  return lengthText(now - ts)
+}
+
 export function clock(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -138,13 +125,6 @@ export function layoutGraph(nodes: GraphNode[]): Layout {
   return { placed, edges, cols: rowsUsed.length, rows: Math.max(0, ...rowsUsed) }
 }
 
-export function stageCounts(nodes: GraphNode[]): { stage: (typeof STAGES)[number]; done: number; total: number }[] {
-  return STAGES.map(stage => {
-    const inStage = nodes.filter(n => n.stage === stage)
-    return { stage, done: inStage.filter(n => n.status === '끝').length, total: inStage.length }
-  })
-}
-
 // A node that started again (round > 1) went back because of a review after it:
 // draw a dashed edge from each review node downstream of it back to it.
 export function reviewLoops(nodes: GraphNode[]): { from: string; to: string; round: number }[] {
@@ -167,10 +147,10 @@ export function reviewLoops(nodes: GraphNode[]): { from: string; to: string; rou
   return loops
 }
 
-// Agent descriptions start with "[task title::node key]" so the bridge can tie
-// them to a node; on screen the task already shows as a badge, so the prefix goes.
-export function stripTaskPrefix(text: string): string {
-  return text.replace(/\[[^\][]+?::[^\][]+?\]\s*/g, '')
+// What a log line says, without the marks it is filed by: "[task title::node key]", which ties an
+// agent to its node, and a question's number ("Q12").
+export function eventText(text: string): string {
+  return text.replace(/\[[^\][]+?::[^\][]+?\]\s*/g, '').replace(/^Q\d+ /, '')
 }
 
 // The task a log line belongs to, matched as the bridge matches it: same session, same title.

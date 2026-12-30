@@ -166,7 +166,7 @@ describe('Gemini adapter', () => {
   const gemini = ADAPTERS.gemini!
   test('its turn only: no ask goes away, and the prompt takes added context', () => {
     assert.equal(gemini.ask({ hook_event_name: 'BeforeTool', tool_name: 'write_file', tool_input: {} }), null)
-    assert.deepEqual(gemini.event!({ hook_event_name: 'BeforeAgent', prompt: 'hi' }), { kind: 'turnStart' })
+    assert.deepEqual(gemini.event!({ hook_event_name: 'BeforeAgent', prompt: 'hi' }), { kind: 'turnStart', prompt: 'hi' })
     assert.deepEqual(gemini.event!({ hook_event_name: 'BeforeTool' }), { kind: 'toolStart' })
     assert.deepEqual(gemini.event!({ hook_event_name: 'AfterTool' }), { kind: 'toolEnd' })
     assert.deepEqual(gemini.event!({ hook_event_name: 'AfterAgent', prompt_response: 'done' }), { kind: 'turnEnd', answer: 'done' })
@@ -179,7 +179,7 @@ describe('Gemini adapter', () => {
 describe('turn events from hooks', () => {
   test('Qwen and Codex use the Claude Code names; Copilot its own, with the answer in its event log', () => {
     const qwen = ADAPTERS.qwen!
-    assert.deepEqual(qwen.event!({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }), { kind: 'turnStart' })
+    assert.deepEqual(qwen.event!({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }), { kind: 'turnStart', prompt: 'x' })
     assert.deepEqual(qwen.event!({ hook_event_name: 'PostToolUse' }), { kind: 'toolEnd' })
     assert.deepEqual(qwen.event!({ hook_event_name: 'Stop', last_assistant_message: 'done' }), { kind: 'turnEnd', answer: 'done' })
     assert.equal(qwen.event!({ hook_event_name: 'PermissionRequest' }), null)

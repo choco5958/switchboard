@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DevGit, DevStatus, Session } from '../../../shared/types'
 import { fieldErrors, gitErrorText, makeTarget, targetsOf, type DevDraft, type DevTarget } from '../../../shared/devtargets'
-import { debugStore, sendable, sessionFor, useDebugStore, waitUntilAnswering, whereTo } from '../debugStore'
-import { t } from '../../../shared/i18n'
+import { t, type Key } from '../../../shared/i18n'
+import { debugStore, sendable, sessionFor, useDebugStore, waitUntilAnswering } from '../debugStore'
 import { composing } from '../ime'
+import { SessionPicker } from '../SessionPicker'
 import { saveSetting } from '../settings'
-import { Badge, Button, Card, EmptyState, Input, Notice, Select, TextArea, surfaceClass } from '../ui'
+import { Button, Card, Confirm, EmptyState, Field, IconButton, Input, Menu, MenuItem, MenuSeparator, Notice, TextArea } from '../ui'
 
 const POLL_MS = 3000
+const LOG_MS = 1500
 let answeredRequest = 0
 const EMPTY_DRAFT: DevDraft = { name: '', description: '', repo: '', command: '', url: '' }
+
+const FIELDS: { key: keyof DevDraft; label: Key; example?: Key; sample?: string }[] = [
+  { key: 'name', label: 'dev.fieldName', example: 'dev.fieldNameExample' },
+  { key: 'repo', label: 'dev.fieldRepo', sample: '~/projects/shop' },
+  { key: 'command', label: 'dev.fieldCommand', sample: 'npm run dev' },
+  { key: 'url', label: 'dev.fieldUrl', sample: 'http://localhost:3000' },
+]
 
 function hostPort(url: string): string {
   try {
@@ -19,393 +28,398 @@ function hostPort(url: string): string {
   }
 }
 
-// The dev servers of the debugging page, in its drawer (BrowserView): run, restart, update and stop. The list lives in bridge settings ('devTargets').
-// The session picked here is the one screen comments go to as well.
-export function DebugPanel({ sessions, settings, scope }: { sessions: Session[]; settings: Record<string, unknown>; scope?: string | null }) {
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+// What a server is doing, by what it says for itself: it answers, it runs without an answer yet, or
+// it is off. The lamp and the word beside it say the same thing.
+type Up = 'on' | 'silent' | 'off'
+const upOf = (status: DevStatus | undefined): Up => (status?.responding ? 'on' : status?.running || status?.listening ? 'silent' : 'off')
+const UP_WORD: Record<Up, Key> = { on: 'dev.on', silent: 'dev.silent', off: 'dev.off' }
+const UP_LAMP: Record<Up, string> = { on: 'working', silent: 'stalled', off: 'idle' }
+
+// The dev servers of the browser screen, in its drawer (BrowserView): start, stop, and what they
+// print. The list lives in bridge settings ('devTargets'); a session adds to it with open_in_ide.
+export function DebugPanel({ settings }: { settings: Record<string, unknown> }) {
   const debug = useDebugStore()
   const targets = targetsOf(settings.devTargets)
-  const pullRestart = settings.devPullRestart === true
-  const selected = targets.find(t => t.id === debug.targetId)
-  const choices = sendable(sessions, scope, debug.live)
-  const session = sessionFor(debug.session, sessions, scope, debug.live)
 
   const [statuses, setStatuses] = useState<Record<string, DevStatus>>({})
-  const [gits, setGits] = useState<Record<string, DevGit>>({})
   const [form, setForm] = useState<{ id: string; draft: DevDraft } | null>(null)
-  const [errors, setErrors] = useState<Partial<Record<keyof DevDraft, string>>>({})
-  const [saveError, setSaveError] = useState('')
-  const [busy, setBusy] = useState('')
-  const [message, setMessage] = useState('')
-  const [pullOut, setPullOut] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [showLog, setShowLog] = useState(false)
-  const [log, setLog] = useState<string[]>([])
   const targetsRef = useRef(targets)
   targetsRef.current = targets
-  const logBox = useRef<HTMLPreElement>(null)
 
   const poll = useCallback(async () => {
-    const list = targetsRef.current
-    const rows = await Promise.all(list.map(t => window.ide.devStatus(t)))
+    const rows = await Promise.all(targetsRef.current.map(target => window.ide.devStatus(target)))
     setStatuses(Object.fromEntries(rows.map(r => [r.id, r])))
   }, [])
 
-  const checkGit = useCallback(async (target: DevTarget) => {
-    const git = await window.ide.devGit(target.repo)
-    setGits(current => ({ ...current, [target.id]: git }))
-  }, [])
-
-  const targetKey = targets.map(t => `${t.id}:${t.url}:${t.repo}`).join('|')
+  const targetKey = targets.map(target => `${target.id}:${target.url}`).join('|')
   useEffect(() => {
     void poll()
-    for (const t of targetsRef.current) void checkGit(t)
     const timer = setInterval(() => void poll(), POLL_MS)
     const off = window.ide.onDevChange(() => void poll())
     return () => {
       clearInterval(timer)
       off()
     }
-  }, [targetKey, poll, checkGit])
+  }, [targetKey, poll])
 
-  useEffect(() => {
-    setConfirmDelete(false)
-    setPullOut('')
-    setMessage('')
-  }, [debug.targetId])
-
-  // The browser's error page asks for a target with its address filled in. The panel mounts each
+  // The browser's error page asks for a server with its address filled in. The panel mounts each
   // time the drawer opens, so a request it already answered is not answered again.
   useEffect(() => {
     if (!debug.addTarget || debug.addTarget.seq === answeredRequest) return
     answeredRequest = debug.addTarget.seq
-    setErrors({})
-    setSaveError('')
     setForm({ id: '', draft: { ...EMPTY_DRAFT, url: debug.addTarget.url } })
   }, [debug.addTarget?.seq])
 
+  if (form)
+    return (
+      <TargetForm
+        given={form.draft}
+        id={form.id}
+        targets={targets}
+        onSaved={target => {
+          setForm(null)
+          debugStore.setTarget(target.id)
+        }}
+        onClose={() => setForm(null)}
+      />
+    )
+
+  const add = () => setForm({ id: '', draft: { ...EMPTY_DRAFT } })
+  if (targets.length === 0)
+    return (
+      <EmptyState
+        title={t('dev.emptyTitle')}
+        action={
+          <Button variant="primary" onClick={add}>
+            {t('dev.add')}
+          </Button>
+        }
+      >
+        {t('dev.empty')}
+      </EmptyState>
+    )
+
+  return (
+    <section className="debug-panel">
+      {targets.map(target => (
+        <DevServer
+          key={target.id}
+          target={target}
+          status={statuses[target.id]}
+          open={target.id === debug.targetId}
+          onToggle={() => debugStore.setTarget(target.id === debug.targetId ? '' : target.id)}
+          onStatus={status => setStatuses(current => ({ ...current, [target.id]: status }))}
+          onEdit={() => {
+            const { name, description, repo, command, url } = target
+            setForm({ id: target.id, draft: { name, description, repo, command, url } })
+          }}
+          onDelete={async () => {
+            await window.ide.devStop(target.id)
+            await saveSetting('devTargets', targets.filter(one => one.id !== target.id))
+          }}
+        />
+      ))}
+      <Button onClick={add}>{t('dev.add')}</Button>
+    </section>
+  )
+}
+
+function DevServer({
+  target,
+  status,
+  open,
+  onToggle,
+  onStatus,
+  onEdit,
+  onDelete,
+}: {
+  target: DevTarget
+  status?: DevStatus
+  open: boolean
+  onToggle: () => void
+  onStatus: (status: DevStatus) => void
+  onEdit: () => void
+  onDelete: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState<'start' | 'stop' | 'pull' | null>(null)
+  const [message, setMessage] = useState('')
+  const [printed, setPrinted] = useState('') // what git said when the code could not be brought up to date
+  const [menu, setMenu] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [git, setGit] = useState<DevGit | null>(null)
+  const [showLog, setShowLog] = useState(false)
+  const [log, setLog] = useState<string[]>([])
+  const more = useRef<HTMLSpanElement>(null)
+  const logBox = useRef<HTMLPreElement>(null)
+  const up = upOf(status)
+
+  const checkGit = useCallback(() => void window.ide.devGit(target.repo).then(setGit), [target.repo])
   useEffect(() => {
-    if (!showLog || !selected) return
-    const id = selected.id
-    const read = () => void window.ide.devLog(id).then(setLog)
+    if (open) checkGit()
+  }, [open, checkGit])
+
+  useEffect(() => {
+    if (!open || !showLog) return
+    const read = () => void window.ide.devLog(target.id).then(setLog)
     read()
-    const timer = setInterval(read, 1500)
+    const timer = setInterval(read, LOG_MS)
     return () => clearInterval(timer)
-  }, [showLog, selected?.id])
+  }, [open, showLog, target.id])
 
   useEffect(() => {
     if (logBox.current) logBox.current.scrollTop = logBox.current.scrollHeight
   }, [log])
 
-  const saveTargets = (list: DevTarget[]) => saveSetting('devTargets', list)
-
-  const select = (target: DevTarget) => {
-    debugStore.setTarget(target.id)
-    debugStore.openUrl(target.url)
-    void checkGit(target)
-  }
-
-  const submitForm = async () => {
-    if (!form) return
-    const problems = fieldErrors(form.draft, targets, form.id)
-    setErrors(problems)
-    setSaveError('')
-    if (Object.keys(problems).length) return
-    const id = form.id || `t${Date.now().toString(36)}`
-    const target = makeTarget(form.draft, id)
-    const list = form.id ? targets.map(t => (t.id === id ? target : t)) : [...targets, target]
-    const reply = await saveTargets(list)
-    if (!reply.ok) return setSaveError(t('common.saveFailed', { error: String(reply.json.error ?? '') }))
-    setForm(null)
-    select(target)
-  }
-
-  // After a start, open the page once it answers.
-  const openWhenReady = async (target: DevTarget) => {
-    const answered = await waitUntilAnswering(target, status => setStatuses(current => ({ ...current, [target.id]: status })))
-    if (answered) debugStore.openUrl(target.url, true)
-    return answered
-  }
-
-  const act = async (label: string, work: () => Promise<string>) => {
-    setBusy(label)
+  const act = async (what: 'start' | 'stop' | 'pull', work: () => Promise<string>) => {
+    setBusy(what)
     setMessage('')
+    setPrinted('')
     try {
       setMessage(await work())
     } finally {
-      setBusy('')
+      setBusy(null)
     }
   }
 
-  const restart = (target: DevTarget) =>
-    act('restart', async () => {
-      const result = await window.ide.devRestart(target)
-      if (!result.ok) return result.out
-      const answered = await openWhenReady(target)
-      return answered ? t('dev.restarted') : t('dev.restartedSilent')
-    })
-
-  const pull = (target: DevTarget) =>
-    act('pull', async () => {
-      const result = await window.ide.devPull(target.repo)
-      setPullOut(result.out || (result.ok ? t('dev.pullNothing') : t('dev.pullFailedShort')))
-      await checkGit(target)
-      if (!result.ok) return t('dev.pullFailed')
-      if (!pullRestart) return t('dev.pulled')
-      const again = await window.ide.devRestart(target)
-      if (!again.ok) return again.out
-      const answered = await openWhenReady(target)
-      return answered ? t('dev.pulledRestarted') : t('dev.pulledRestartedSilent')
-    })
-
-  const stop = (target: DevTarget) =>
-    act('stop', async () => {
-      const result = await window.ide.devStop(target.id)
-      await poll()
-      return result.out
-    })
-
-  const remove = async (target: DevTarget) => {
-    if (!confirmDelete) return setConfirmDelete(true)
-    await window.ide.devStop(target.id)
-    await saveTargets(targets.filter(t => t.id !== target.id))
-    debugStore.setTarget('')
-    setConfirmDelete(false)
+  // Runs it (again) and opens its page once it answers.
+  const run = async (): Promise<string> => {
+    const result = await window.ide.devRestart(target)
+    if (!result.ok) return result.out
+    const answered = await waitUntilAnswering(target, onStatus)
+    if (!answered) {
+      setShowLog(true)
+      return t('dev.startedSilent')
+    }
+    debugStore.openUrl(target.url, true)
+    return ''
   }
 
-  const status = selected ? statuses[selected.id] : undefined
-  const git = selected ? gits[selected.id] : undefined
+  const pull = async (): Promise<string> => {
+    const result = await window.ide.devPull(target.repo)
+    checkGit()
+    if (!result.ok) {
+      setPrinted(result.out)
+      return t('dev.pullFailed')
+    }
+    if (!status?.running) return t('dev.pulled')
+    return (await run()) || t('dev.pulledRestarted')
+  }
 
   return (
-    <section className="debug-panel">
-      <div className="dev-head">
-        <Button
-          size="sm"
-          onClick={() => {
-            setErrors({})
-            setSaveError('')
-            setForm({ id: '', draft: { ...EMPTY_DRAFT } })
-          }}
-        >
-          {t('dev.add')}
-        </Button>
-      </div>
-      {targets.length === 0 && !form && <EmptyState className="small">{t('dev.empty')}</EmptyState>}
-      <div className="dev-list">
-        {targets.map(target => {
-          const s = statuses[target.id]
-          const g = gits[target.id]
-          // The dot's colour and the word beside it say the same thing.
-          const state = s?.responding ? 'good' : s?.running || s?.listening ? 'warn' : 'off'
-          const word = state === 'good' ? t('dev.responding') : state === 'warn' ? t('dev.notResponding') : t('dev.down')
-          return (
-            <button
-              key={target.id}
-              type="button"
-              className={surfaceClass({ pad: 'sm', sunk: true, interactive: true, on: target.id === debug.targetId }, 'dev-target')}
-              onClick={() => select(target)}
-            >
-              <div className="dev-target-title">
-                {target.name} {g?.branch && <span className="quiet">{g.branch}</span>} {target.port !== null && <span className="quiet mono-inline">({target.port})</span>}{' '}
-                <span className={`dev-state-mark ${state}`}>{word}</span>
-              </div>
-              <div className="quiet small mono-inline">
-                {hostPort(target.url)}, {g?.commit || 'HEAD'}
-              </div>
-            </button>
-          )
-        })}
-      </div>
-
-      {form && (
-        <Card sunk className="dev-form">
-          <h3>{form.id ? t('dev.editTitle') : t('dev.newTitle')}</h3>
-          {(
-            [
-              ['name', t('dev.fieldName'), t('dev.fieldNameExample')],
-              ['description', t('dev.fieldDescription'), t('dev.fieldDescriptionExample')],
-              ['repo', t('dev.fieldRepo'), '/Users/me/projects/app'],
-              ['command', t('dev.fieldCommand'), 'pnpm dev --port 8980'],
-              ['url', t('dev.fieldUrl'), 'http://127.0.0.1:8980'],
-            ] as [keyof DevDraft, string, string][]
-          ).map(([key, label, placeholder]) => (
-            <label key={key} className={`field ${errors[key] ? 'field-bad' : ''}`}>
-              <span className="small quiet">{label}</span>
-              <Input
-                name={key}
-                mono={key === 'repo' || key === 'command' || key === 'url'}
-                placeholder={placeholder}
-                value={form.draft[key]}
-                aria-invalid={!!errors[key]}
-                onChange={event => {
-                  setForm({ ...form, draft: { ...form.draft, [key]: event.target.value } })
-                  if (errors[key]) setErrors(current => ({ ...current, [key]: undefined }))
-                }}
-              />
-              {errors[key] && <span className="small error field-error">{errors[key]}</span>}
-            </label>
-          ))}
-          {saveError && (
-            <Notice tone="error" className="small">
-              {saveError}
-            </Notice>
-          )}
-          <div className="actions dev-form-actions">
-            <Button variant="primary" onClick={() => void submitForm()}>
-              {t('picker.save')}
-            </Button>
-            <Button onClick={() => setForm(null)}>{t('picker.cancel')}</Button>
-          </div>
-        </Card>
-      )}
-
-      {selected && !form && (
-        <Card sunk className="dev-detail">
-          <dl className="dev-facts">
-            <dt>{t('dev.target')}</dt>
-            <dd>
-              <b>{selected.name}</b>
-              {selected.description && <div className="quiet small">{selected.description}</div>}
-            </dd>
-            <dt>{t('dev.fieldRepo')}</dt>
-            <dd className="mono-inline small">{selected.repo}</dd>
-            <dt>{t('props.branch')}</dt>
-            <dd>
-              {git?.ok ? <span className="mono-inline">{git.branch}</span> : <span className="quiet small" title={git?.error}>{git ? gitErrorText(git.error) || t('dev.checking') : t('dev.checking')}</span>}{' '}
-              {git?.ok && <Badge tone="good">{t('dev.gitOk')}</Badge>}{' '}
-              <Button variant="link" size="sm" className="inline-link" onClick={() => void checkGit(selected)}>
-                {t('dev.recheck')}
-              </Button>
-            </dd>
-            <dt>{t('dev.commit')}</dt>
-            <dd>
-              {git?.ok ? (
-                <>
-                  <span className="mono-inline">{git.commit}</span> <span className="small quiet">{git.subject}</span>
-                </>
-              ) : (
-                <span className="quiet small">{t('linear.none')}</span>
-              )}
-            </dd>
-            <dt>{t('dev.command')}</dt>
-            <dd className="mono-inline small">{selected.command}</dd>
-            <dt>{t('dev.fieldUrl')}</dt>
-            <dd>
-              <Button variant="link" size="sm" className="inline-link mono-inline" onClick={() => debugStore.openUrl(selected.url)}>
-                {selected.url}
-              </Button>{' '}
-              {status && <Badge tone={status.responding ? 'good' : 'bad'}>{status.responding ? t('dev.responding') : t('dev.notResponding')}</Badge>}
-            </dd>
-          </dl>
-
-          <div className="dev-actions">
-            <Button
-              size="sm"
-              onClick={() => {
-                setErrors({})
-                setSaveError('')
-                setForm({ id: selected.id, draft: { name: selected.name, description: selected.description, repo: selected.repo, command: selected.command, url: selected.url } })
-              }}
-            >
-              {t('dev.edit')}
-            </Button>
-            <Button size="sm" variant={confirmDelete ? 'danger' : 'default'} onClick={() => void remove(selected)}>
-              {confirmDelete ? t('dev.deleteConfirm') : t('dev.delete')}
-            </Button>
-            <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void restart(selected)}>
-              {busy === 'restart' ? t('dev.restarting') : t('dev.restart')}
-            </Button>
-            <Button size="sm" disabled={!!busy} title="git pull --ff-only" onClick={() => void pull(selected)}>
-              {busy === 'pull' ? t('dev.pulling') : t('dev.pull')}
-            </Button>
-            <Button size="sm" disabled={!!busy || !status?.running} onClick={() => void stop(selected)}>
-              {t('dev.stop')}
-            </Button>
-          </div>
-          <label className="check-row small">
-            <input
-              type="checkbox"
-              checked={pullRestart}
-              onChange={event => void saveSetting('devPullRestart', event.target.checked)}
-            />
-            {t('dev.pullRestart')}
-          </label>
-          <div className="small dev-state">
-            {selected.port !== null && <span className={status?.listening ? 'good' : 'quiet'}>:{selected.port} {status?.listening ? t('dev.up') : t('dev.down')}</span>}
-            {status?.listening && !status.running && <span className="quiet"> {t('dev.notOurs')}</span>}
-            {status?.running && status.pid && <span className="quiet"> pid {status.pid}</span>}
-            {!status?.running && status?.exitCode !== null && status?.exitCode !== undefined && <span className="quiet"> {t('dev.lastExit', { code: status.exitCode })}</span>}
-          </div>
-          {message && <p className="small">{message}</p>}
-          {pullOut && <pre className="dev-out">{pullOut}</pre>}
-          <Button variant="link" size="sm" className="mt-sm" aria-expanded={showLog} onClick={() => setShowLog(on => !on)}>
-            {showLog ? t('dev.hideLog') : t('dev.showLog')}
+    <Card sunk pad="none" data-state={UP_LAMP[up]}>
+      <div className="dev-server-head">
+        <button type="button" className="dev-server-name" aria-expanded={open} onClick={onToggle}>
+          <span className="state-dot" aria-hidden="true" />
+          <span className="line-text">
+            <span className="line-title">{target.name}</span>
+            <span className="line-about">
+              {t(UP_WORD[up])}, {hostPort(target.url)}
+            </span>
+          </span>
+        </button>
+        {up === 'off' ? (
+          <Button size="sm" disabled={busy !== null} onClick={() => void act('start', run)}>
+            {t(busy === 'start' ? 'dev.starting' : 'dev.start')}
           </Button>
-          {showLog && (
-            <pre ref={logBox} className="dev-out dev-log">
-              {log.length ? log.join('\n') : t('dev.noLog')}
-            </pre>
+        ) : (
+          <Button size="sm" onClick={() => debugStore.openUrl(target.url)}>
+            {t('dev.open')}
+          </Button>
+        )}
+        <span ref={more}>
+          <IconButton icon="more" size="sm" label={t('dev.menu')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(on => !on)} />
+          {menu && (
+            <Menu label={target.name} within={more} end onClose={() => setMenu(false)}>
+              {up !== 'off' && (
+                <MenuItem disabled={busy !== null} onSelect={() => void act('start', run)}>
+                  {t('dev.restart')}
+                </MenuItem>
+              )}
+              {status?.running && (
+                <MenuItem
+                  disabled={busy !== null}
+                  onSelect={() =>
+                    void act('stop', async () => {
+                      const result = await window.ide.devStop(target.id)
+                      onStatus(await window.ide.devStatus(target))
+                      return result.ok ? '' : result.out
+                    })
+                  }
+                >
+                  {t('dev.stop')}
+                </MenuItem>
+              )}
+              <MenuItem disabled={busy !== null} hint="git pull --ff-only" onSelect={() => void act('pull', pull)}>
+                {t('dev.pull')}
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem onSelect={onEdit}>{t('dev.edit')}</MenuItem>
+              <MenuItem onSelect={() => setDeleting(true)}>{t('dev.delete')}</MenuItem>
+            </Menu>
           )}
-        </Card>
+        </span>
+      </div>
+
+      {(open || message) && (
+        <div className="dev-server-body">
+          {message && (
+            <p className="small" role="status">
+              {message}
+            </p>
+          )}
+          {printed && <pre className="dev-out">{printed}</pre>}
+          {open && (
+            <>
+              {status?.listening && !status.running && <p className="small quiet">{t('dev.notOurs')}</p>}
+              {!status?.running && !!status?.exitCode && <p className="small quiet">{t('dev.lastExit', { code: status.exitCode })}</p>}
+              <dl className="dev-facts">
+                <dt>{t('dev.fieldRepo')}</dt>
+                <dd>{target.repo}</dd>
+                <dt>{t('dev.command')}</dt>
+                <dd className="mono-inline">{target.command}</dd>
+                <dt>{t('props.branch')}</dt>
+                <dd title={git?.ok ? undefined : git?.error}>{!git ? t('dev.checking') : git.ok ? `${git.branch}, ${git.subject || git.commit}` : gitErrorText(git.error)}</dd>
+              </dl>
+              <Button variant="link" size="sm" aria-expanded={showLog} onClick={() => setShowLog(on => !on)}>
+                {t(showLog ? 'dev.hideLog' : 'dev.showLog')}
+              </Button>
+              {showLog && (
+                <pre ref={logBox} className="dev-out" tabIndex={0} aria-label={t('dev.showLog')}>
+                  {log.length ? log.join('\n') : t('dev.noLog')}
+                </pre>
+              )}
+            </>
+          )}
+        </div>
       )}
-    </section>
+      {deleting && (
+        <Confirm title={t('dev.deleteTitle', { name: target.name })} action={t('dev.delete')} onConfirm={() => void onDelete()} onClose={() => setDeleting(false)}>
+          <p>{t('dev.deleteBody')}</p>
+        </Confirm>
+      )}
+    </Card>
   )
 }
 
-// Direct input to a session from the debugging page, under its comments (BrowserView's drawer).
-// The session picked here is the one screen comments go to as well.
-export function DirectInput({ sessions, settings, scope }: { sessions: Session[]; settings: Record<string, unknown>; scope?: string | null }) {
+function TargetForm({ given, id, targets, onSaved, onClose }: { given: DevDraft; id: string; targets: DevTarget[]; onSaved: (target: DevTarget) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState(given)
+  const [errors, setErrors] = useState<Partial<Record<keyof DevDraft, string>>>({})
+  const [failed, setFailed] = useState('')
+
+  const save = async () => {
+    const problems = fieldErrors(draft, targets, id)
+    setErrors(problems)
+    setFailed('')
+    if (Object.keys(problems).length) return
+    const target = makeTarget(draft, id || `t${Date.now().toString(36)}`)
+    const reply = await saveSetting('devTargets', id ? targets.map(one => (one.id === id ? target : one)) : [...targets, target])
+    if (!reply.ok) return setFailed(t('common.saveFailed', { error: String(reply.json.error ?? '') }))
+    onSaved(target)
+  }
+
+  const set = (key: keyof DevDraft, value: string) => {
+    setDraft(current => ({ ...current, [key]: value }))
+    if (errors[key]) setErrors(current => ({ ...current, [key]: undefined }))
+  }
+
+  return (
+    <form
+      className="dev-form"
+      onSubmit={event => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <h3>{t(id ? 'dev.editTitle' : 'dev.newTitle')}</h3>
+      {FIELDS.map(({ key, label, example, sample }) => {
+        const input = (
+          <Input
+            name={key}
+            mono={key === 'command'}
+            placeholder={example ? t(example) : sample}
+            value={draft[key]}
+            aria-invalid={!!errors[key]}
+            onChange={event => set(key, event.target.value)}
+          />
+        )
+        return (
+          <Field key={key} label={t(label)} error={errors[key]}>
+            {key === 'repo' ? (
+              <span className="field-with-button">
+                {input}
+                <Button
+                  onClick={event => {
+                    event.preventDefault()
+                    void window.ide.pickFolder().then(folder => {
+                      if (!folder) return
+                      set('repo', folder)
+                      // A name nobody gave yet: the folder's own.
+                      if (!draft.name.trim()) set('name', baseName(folder))
+                    })
+                  }}
+                >
+                  {t('start.pickFolder')}
+                </Button>
+              </span>
+            ) : (
+              input
+            )}
+          </Field>
+        )
+      })}
+      {failed && <Notice tone="error">{failed}</Notice>}
+      <div className="actions">
+        <Button variant="primary" type="submit">
+          {t('common.save')}
+        </Button>
+        <Button onClick={onClose}>{t('common.cancel')}</Button>
+      </div>
+    </form>
+  )
+}
+
+// Words to a session from the browser screen, under its comments (BrowserView's drawer). The
+// session picked here is the one screen comments go to as well.
+export function DirectInput({ sessions, scope }: { sessions: Session[]; scope?: string | null }) {
   const debug = useDebugStore()
-  const selected = targetsOf(settings.devTargets).find(t => t.id === debug.targetId)
   const choices = sendable(sessions, scope, debug.live)
   const session = sessionFor(debug.session, sessions, scope, debug.live)
   const [text, setText] = useState('')
   const [sent, setSent] = useState('')
 
-  const sendDirect = async () => {
+  const send = async () => {
     const body = text.trim()
     if (!body || !session) return
     const reply = await window.ide.send(session.id, body, '직접 입력', '')
     if (!reply.ok) return setSent(t('linear.sendFailed', { error: String(reply.json.error ?? '') }))
     setText('')
-    setSent(t('dev.sent', { id: session.id.slice(0, 8) }))
+    setSent(t('dev.sent'))
   }
 
+  if (!session) return <p className="small quiet">{t('dev.noSessionNow')}</p>
   return (
     <div className="direct">
-        <TextArea
-          className="direct-input"
-          aria-label={t('dev.directPlaceholder')}
-          placeholder={t('dev.directPlaceholder')}
-          value={text}
-          onChange={event => setText(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !composing(event)) void sendDirect()
-          }}
-        />
-        <div className="direct-row">
-          <span className="small quiet direct-where">{t('dev.sendTo', { where: session ? whereTo(session, selected) : t('dev.noLiveSession') })}</span>
-          <Button variant="primary" size="sm" disabled={!text.trim() || !session} onClick={() => void sendDirect()}>
-            {t('dev.send')}
-          </Button>
-        </div>
-        {choices.length > 1 && (
-          <Select
-            compact
-            className="wide"
-            title={t('dev.sessionTitle')}
-            aria-label={t('dev.sessionTitle')}
-            value={session?.id ?? ''}
-            onChange={event => debugStore.setSession(event.target.value)}
-          >
-            {choices.map(s => (
-              <option key={s.id} value={s.id}>
-                {s.project} ({s.id.slice(0, 8)})
-              </option>
-            ))}
-          </Select>
-        )}
-        {!session && <p className="small quiet">{scope ? t('dev.noSessionIn', { project: scope }) : t('dev.noSessionNow')}</p>}
-        {sent && <p className="small quiet">{sent}</p>}
+      <SessionPicker sessions={choices} value={session} onChange={debugStore.setSession} />
+      <TextArea
+        className="direct-input"
+        aria-label={t('dev.directPlaceholder')}
+        placeholder={t('dev.directPlaceholder')}
+        value={text}
+        onChange={event => setText(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !composing(event)) void send()
+        }}
+      />
+      <div className="direct-row">
+        <span className="small quiet" role="status">
+          {sent}
+        </span>
+        <Button disabled={!text.trim()} onClick={() => void send()}>
+          {t('dev.send')}
+        </Button>
       </div>
+    </div>
   )
 }

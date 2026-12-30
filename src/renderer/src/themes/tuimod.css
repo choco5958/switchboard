@@ -1,7 +1,6 @@
 /* 요즘 터미널 (tuimod, htop, btop, lazygit): a dark terminal with box borders, cyan focus and magenta titles, monospace. */
 [data-theme='tuimod'] {
   --sidebar-w: 344px;
-  --task-0: #22d3ee; --task-1: #a3e635; --task-2: #fbbf24; --task-3: #e879f9; --task-4: #60a5fa; --task-5: #fb7185;
   --bg: #0e0e14;
   --panel: #13131b;
   --panel-2: #1b1b26;
@@ -20,53 +19,25 @@
   --on-accent-soft: var(--text);
   --focus: var(--accent);
   --magenta: #e879f9;
-  --mono: 'JetBrains Mono', 'D2Coding', 'SF Mono', Menlo, monospace;
+  --mono: 'JetBrains Mono', 'D2Coding', 'SF Mono', Menlo, var(--han), monospace;
   --sans: var(--mono);
   /* Square corners everywhere. */
   --r-sm: 0;
   --r-md: 0;
   --r-lg: 0;
   --r-pill: 0;
-  --tab-indicator: inset 0 -2px 0 var(--accent);
   --btn-bg: transparent;
 }
 
-[data-theme='tuimod'] h1,
-[data-theme='tuimod'] h2,
-[data-theme='tuimod'] .brand { color: var(--magenta); }
-[data-theme='tuimod'] .tag,
-[data-theme='tuimod'] .palette-group { color: var(--magenta); }
+[data-theme='tuimod'] :is(h1, h2, .side-brand, .palette-group) { color: var(--magenta); }
 [data-theme='tuimod'] .count { color: var(--accent); }
+/* The box that waits for the person has the focus colour, as the active pane does in lazygit. */
+[data-theme='tuimod'] :is(.ask, .dialog) { border-color: var(--accent); }
 
-/* Boxed panes with the title sitting on the top border, as btop and lazygit draw them. */
-[data-theme='tuimod'] .sidebar section { position: relative; padding: 14px 10px 10px; border: 1px solid var(--line); }
-[data-theme='tuimod'] .sidebar section:hover { border-color: var(--accent); }
-[data-theme='tuimod'] .sidebar h2 {
-  position: absolute;
-  top: -9px;
-  left: 8px;
-  margin: 0;
-  padding: 0 4px;
-  background: var(--panel);
-  line-height: 16px;
-}
-[data-theme='tuimod'] .card { border-color: var(--accent); }
-[data-theme='tuimod'] .card h1::before { content: '┤ '; color: var(--line); }
-[data-theme='tuimod'] .card h1::after { content: ' ├'; color: var(--line); }
-
-/* The selected row is a solid cyan bar, as in htop. */
-[data-theme='tuimod'] .row.on,
-[data-theme='tuimod'] .surface.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-[data-theme='tuimod'] .surface.on kbd { color: var(--text); }
-
-[data-theme='tuimod'] .btn::before { content: '['; color: var(--quiet); margin-right: 4px; }
-[data-theme='tuimod'] .btn::after { content: ']'; color: var(--quiet); margin-left: 4px; }
-[data-theme='tuimod'] .btn-primary::before,
-[data-theme='tuimod'] .btn-primary::after { color: var(--on-accent); }
+[data-theme='tuimod'] .btn::before { content: '['; color: var(--quiet); }
+[data-theme='tuimod'] .btn::after { content: ']'; color: var(--quiet); }
+[data-theme='tuimod'] .btn-primary::before, [data-theme='tuimod'] .btn-primary::after { color: var(--on-accent); }
 
 /* Meters as btop bars. */
 [data-theme='tuimod'] .meter-track { height: 8px; background: repeating-linear-gradient(to right, var(--line) 0 3px, transparent 3px 4px); }
 [data-theme='tuimod'] .meter-fill { -webkit-mask: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 4px); }
-[data-theme='tuimod'] .tab-item.on { color: var(--accent); }
-/* A count on the solid bar takes the bar's ink, or it vanishes into the cyan. */
-[data-theme='tuimod'] :is(.row, .surface).on .count { color: inherit; font-weight: 700; }

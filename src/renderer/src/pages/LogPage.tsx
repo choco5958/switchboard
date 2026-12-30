@@ -5,16 +5,15 @@ import type { AgentTag } from '../../../shared/agents'
 import { eventKindLabel, t } from '../../../shared/i18n'
 import { Input } from '../ui'
 
+// What every session did, the newest first.
 export function LogPage({ events, tasks, agents }: { events: LogEvent[]; tasks: Task[]; agents?: Record<string, AgentTag> }) {
   const [filter, setFilter] = useState('')
-  const shown = filter ? events.filter(e => `${e.task_title} ${e.project} ${e.kind} ${eventKindLabel(e.kind)} ${e.text}`.includes(filter)) : events
+  const wanted = filter.normalize('NFC').toLowerCase().trim()
+  const shown = [...events].reverse().filter(e => !wanted || `${e.task_title} ${e.project} ${eventKindLabel(e.kind)} ${e.text}`.normalize('NFC').toLowerCase().includes(wanted))
   return (
-    <div className="card wide">
-      <h1>{t('rail.log')}</h1>
-      <Input className="log-filter" type="search" aria-label={t('log.filter')} placeholder={t('log.filter')} value={filter} onChange={e => setFilter(e.target.value)} />
-      <div className="worklog-body full">
-        <LogLines events={shown} tasks={tasks} empty={filter ? t('log.noMatch') : t('dock.emptyLog')} />
-      </div>
-    </div>
+    <>
+      <Input type="search" aria-label={t('log.filter')} placeholder={t('log.filter')} value={filter} onChange={e => setFilter(e.target.value)} />
+      <LogLines events={shown} tasks={tasks} agents={agents} empty={t(filter ? 'log.noMatch' : 'log.empty')} />
+    </>
   )
 }

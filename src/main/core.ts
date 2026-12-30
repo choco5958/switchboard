@@ -2,10 +2,10 @@
 // notifications and the Dock badge, presence, and every call the page makes (window.ide). The
 // Electron shell (index.ts) and the Tauri host (docs/tauri-이전.md) run the same code.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { execFile, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { BridgeState, Reply } from '../shared/types'
 import { sharedStart, watchBridge } from './bridgeWatch'
 import { registerAccount } from './account'
@@ -16,17 +16,23 @@ import { registerDevServers } from './devservers'
 import { bridgePathAllowed, debugPathAllowed } from './guard'
 import { saveShot } from './shots'
 import { anyoneWorking } from './awake'
-import { dockIdOf, keyOfDock, onTerminalsChange, openClaudeIn, openTerminal, registerTerminals, setCloseTerminalsOnQuit, startTerminalHost, terminalConfigDir, typingTarget } from './terminals'
+import { agentTerminals, dockIdOf, keyOfDock, onLaterPrompt, onTerminalClosed, onTerminalTopic, onTerminalsChange, openClaudeIn, openTerminal, registerTerminals, setCloseTerminalsOnQuit, startTerminalHost, terminalConfigDir, typingTarget } from './terminals'
 import { registerSessionHistory } from './sessionHistory'
 import { openAgentIn, registerAgentTerms } from './agentTerms'
 import { startAgentDelivery } from './agentDelivery'
+import { startFirstPrompts } from './firstPrompt'
+import { checkCommands, createUntilPass } from './untilPass'
+import { createLastTerminals } from './lastTerminals'
+import { canSplit, createWorkFolders } from './workFolders'
+import { sessionName } from '../shared/sessionName'
 import { nodeExecutable, nodeRoot, useNodeExecutable, useNodeRoot } from './appRoot'
 import { buildId, copyNode, copyRuntime, nodeEntry, oldBridgePid, pruneRuntimes, staleBridge, writeRuntime } from './runtime'
 import { requestTarget, resolveEndpoint } from '../../bridge/endpoint.ts'
 import { bridgeClient } from './bridgeClient'
 import { ROUTINE_FAIL_LIMIT } from '../../bridge/schedule.ts'
-import { badgeText, firstLine, planNotification, retireShown, scanPending, scanReleased, scanRuns, scanStalled, switchedOff, type Shown } from './notify'
+import { badgeText, finishedKey, firstLine, noticeName, planNotification, retireShown, scanFinished, scanPending, scanReleased, scanRuns, scanStalled, switchedOff, type Shown } from './notify'
 import { STALL_MS, stalledSessions } from '../shared/stall'
+import { saidLine } from '../shared/text'
 import { limitedUntil } from '../shared/limit'
 import { resolveLang, setLang, t } from '../shared/i18n'
 import { CLOSE_TERMINALS_KEY } from '../shared/agents'
@@ -157,8 +163,10 @@ const call = bridge.call
 let seenPending: Set<number> | null = null
 let seenStalled = new Set<string>()
 let seenLimited = new Set<string>()
+let seenGoesOn: Set<string> | null = null
 let seenRuns: Set<number> | null = null
 let seenApprovals: Set<number> | null = null
+let seenFinished: Set<string> | null = null
 // Question and permission notifications still on the screen or in the notification center.
 let shownNotices: Shown[] = []
 let scanTimer: ReturnType<typeof setTimeout> | null = null
@@ -172,38 +180,65 @@ function keepAwake(state: BridgeState): void {
 async function scanQueue(): Promise<void> {
   const reply = await call('GET', '/state')
   if (!reply.ok) return
-  keepAwake(reply.json as unknown as BridgeState)
+  const state = reply.json as unknown as BridgeState
+  keepAwake(state)
+  void firstPrompts?.sessions(state.sessions, state.live ?? [])
   // Read at the quit, which has no time to ask the bridge.
-  setCloseTerminalsOnQuit((reply.json as unknown as BridgeState).settings?.[CLOSE_TERMINALS_KEY] === true)
-  notifyStalled(reply.json as unknown as BridgeState)
-  notifyReleased(reply.json as unknown as BridgeState)
-  notifyRuns(reply.json as unknown as BridgeState)
-  retireNotices(reply.json as unknown as BridgeState)
-  notifyApprovals(reply.json as unknown as BridgeState)
-  const scan = scanPending((reply.json as unknown as BridgeState).questions ?? [], seenPending)
+  setCloseTerminalsOnQuit(state.settings?.[CLOSE_TERMINALS_KEY] === true)
+  lastTerminals.note(
+    agentTerminals().map(one => {
+      const session = state.sessions.find(s => s.terminal === one.key)
+      const name = sessionName(session)
+      // Before anything was said in it there is no conversation to go on with.
+      return { ...one, title: name || one.title, session: name && session ? session.id : '', working: !!session && state.activity?.[session.id]?.state === 'working' }
+    }),
+  )
+  notifyStalled(state)
+  notifyReleased(state)
+  notifyRuns(state)
+  retireNotices(state)
+  notifyApprovals(state)
+  notifyFinished(state)
+  const scan = scanPending(state.questions ?? [], seenPending)
   seenPending = scan.ids
-  platform().setBadge(badgeText(scan.count + ((reply.json as unknown as BridgeState).approvals ?? []).filter(a => a.status === 'pending').length))
+  platform().setBadge(badgeText(scan.count + (state.approvals ?? []).filter(a => a.status === 'pending').length))
   // A focused window already shows the queue; only the badge is kept current.
   const plan = platform().windowFocused() ? null : planNotification(scan.fresh)
   if (!plan) return
   const notice =
     'many' in plan
       ? notify('Switchboard', t('notify.many', { count: plan.many }))
-      : notify(plan.title, plan.body, () => platform().focusWindow(() => send('notify:open', plan.questionId)))
+      : notify(t('notice.question', { session: noticeName(state, plan.sessionId) }), plan.body, () => platform().focusWindow(() => send('notify:open', plan.questionId)))
   track(notice, scan.fresh.map(q => `q${q.id}`))
 }
 
-// Closes the notifications whose questions and permission asks were all answered or went away.
+// A notification about a session opens it.
+const openSession = (sessionId: string) => () => platform().focusWindow(() => send('notify:session', sessionId))
+
+// Closes the notifications whose questions and permission asks were all answered or went away, and
+// those of sessions that went on.
 function retireNotices(state: BridgeState): void {
   const waiting = [
     ...(state.questions ?? []).filter(q => q.status === 'pending').map(q => `q${q.id}`),
     ...(state.approvals ?? []).filter(a => a.status === 'pending').map(a => `a${a.id}`),
+    ...Object.entries(state.finished ?? {}).map(([id, end]) => finishedKey(id, end.at)),
   ]
   shownNotices = retireShown(shownNotices, new Set(waiting))
 }
 
 function track(notice: { close(): void } | undefined, keys: string[]): void {
   if (notice) shownNotices.push({ keys, close: () => notice.close() })
+}
+
+// A session finished what it was told (bridge/server.ts finish). A focused window shows it already.
+function notifyFinished(state: BridgeState): void {
+  const scan = scanFinished(state.finished, seenFinished)
+  seenFinished = scan.ids
+  if (platform().windowFocused() || state.settings?.notifyDone === false) return
+  for (const end of scan.fresh) {
+    const title = t(end.stopped ? 'notice.stopped' : 'notice.done', { session: noticeName(state, end.sessionId) })
+    track(notify(title, saidLine(end.said) || t('notify.doneBody'), openSession(end.sessionId)), [finishedKey(end.sessionId, end.at)])
+  }
 }
 
 // A session whose turn stopped moving (src/shared/stall.ts): one notification per stall,
@@ -213,8 +248,7 @@ function notifyStalled(state: BridgeState): void {
   const scan = scanStalled(stalled, seenStalled)
   seenStalled = scan.ids
   for (const id of scan.fresh) {
-    const project = state.sessions.find(s => s.id === id)?.project ?? id
-    notify(project, t('notify.stalled', { minutes: STALL_MS / 60_000 }))
+    notify(t('notice.stopped', { session: noticeName(state, id) }), t('notify.stalled', { minutes: STALL_MS / 60_000 }), openSession(id))
   }
 }
 
@@ -240,20 +274,26 @@ function notifyApprovals(state: BridgeState): void {
   const fresh = seenApprovals === null ? [] : pending.filter(a => !seenApprovals!.has(a.id))
   seenApprovals = new Set(pending.map(a => a.id))
   for (const a of fresh) {
-    track(notify(a.project, t('notify.approval', { tool: a.tool, what: firstLine(a.summary) })), [`a${a.id}`])
+    track(notify(t('notice.approval', { session: noticeName(state, a.session_id) }), `${a.tool} ${firstLine(a.summary)}`, openSession(a.session_id)), [`a${a.id}`])
   }
 }
 
-// A usage limit lifted: what waited for the session goes in now (the bridge looks every minute).
+// A usage limit cut a session off, or lifted: what waited for the session goes in now (the bridge
+// looks every minute).
 function notifyReleased(state: BridgeState): void {
   const at = Date.now()
+  const waiting = state.goesOn ?? []
+  for (const id of seenGoesOn ? waiting.filter(id => !seenGoesOn!.has(id)) : []) {
+    const session = state.sessions.find(s => s.id === id)
+    if (session && limitedUntil(session.usage, session.last_seen, at) !== null) notify(t('notice.stopped', { session: noticeName(state, id) }), t('limit.willGoOn'), openSession(id))
+  }
+  seenGoesOn = new Set(waiting)
   const limited = state.sessions.filter(s => limitedUntil(s.usage, s.last_seen, at) !== null).map(s => s.id)
   const scan = scanReleased(limited, seenLimited)
   seenLimited = scan.ids
   for (const id of scan.released) {
-    const project = state.sessions.find(s => s.id === id)?.project
-    if (!project) continue
-    notify(project, t('notify.limitReleased'))
+    if (!state.sessions.some(s => s.id === id)) continue
+    notify(noticeName(state, id), t('notify.limitReleased'), openSession(id))
   }
 }
 
@@ -299,6 +339,7 @@ export function watchCore(): void {
         scheduleScan()
         reportPresence()
         void ensureOwnBridge()
+        untilPass.again()
       }
       else platform().setBadge('')
     },
@@ -306,6 +347,8 @@ export function watchCore(): void {
       // A scheduled prompt found no session of its agent in its project: start one there.
       const change = event as { type?: string; routineId?: unknown; limited?: unknown }
       if (change.type === 'routine-open') void openForRoutine(change.routineId, change.limited === true)
+      // A session kept at a command until it passes is done with its turn: run the command.
+      if (change.type === 'loop-check') void untilPass.check(String((event as { sessionId?: unknown }).sessionId))
       if (change.type === 'delegate-open') void openForDelegation((event as { delegationId?: unknown }).delegationId)
       send('bridge:change', event)
       scheduleScan()
@@ -415,6 +458,36 @@ ipcMain.handle('linear:list', async (_e, filter: string) => {
   }
 })
 
+// A work folder of its own for a session (workFolders.ts).
+const isFolder = (path: unknown): path is string => typeof path === 'string' && isAbsolute(path)
+ipcMain.handle('work:can', (_e, cwd: string) => (isFolder(cwd) ? canSplit(cwd) : { ok: false, changed: 0 }))
+ipcMain.handle('work:make', (_e, cwd: string, text: string) => (isFolder(cwd) ? folders.make(cwd, String(text ?? '')) : { error: t('term.noFolder', { path: String(cwd) }) }))
+ipcMain.handle('work:check', (_e, path: string) => folders.check(String(path)))
+ipcMain.handle('work:remove', (_e, path: string, force: boolean) => folders.remove(String(path), force === true))
+// The terminals open when the app last went down (lastTerminals.ts). One that was in the middle of
+// something is asked to go on with it.
+ipcMain.handle('last:list', () => lastTerminals.offer())
+ipcMain.handle('last:drop', () => lastTerminals.drop())
+ipcMain.handle('last:open', async (_e, ids: string[]): Promise<{ failed: string[] }> => {
+  const failed: string[] = []
+  for (const one of lastTerminals.take(Array.isArray(ids) ? ids.map(String) : [])) {
+    const more = { resume: one.resume, title: one.title, ...(one.working ? { prompt: t('last.goOn') } : {}) }
+    const opened = one.agent === 'claude' ? openClaudeIn(one.cwd, more) : await openAgentIn(call, one.cwd, one.agent, more)
+    if ('error' in opened) failed.push(`${one.title}: ${opened.error}`)
+    else send('term:opened', opened)
+    // One after another: starting ten agents at once leaves the computer no room for any.
+    await new Promise(resolve => setTimeout(resolve, 400))
+  }
+  return { failed }
+})
+onTerminalClosed(key => lastTerminals.closed(key))
+platform().onQuit('will', () => untilPass.stopAll())
+// "Until it passes" (untilPass.ts): the command the person typed for a session.
+ipcMain.handle('loop:start', (_e, sessionId: string, command: string, max: number) => untilPass.start(String(sessionId), String(command ?? ''), Number(max)))
+ipcMain.handle('loop:stop', (_e, sessionId: string) => untilPass.stop(String(sessionId)))
+ipcMain.handle('loop:commands', (_e, cwd: string) => (typeof cwd === 'string' && isAbsolute(cwd) ? checkCommands(cwd) : []))
+// The person tries whether this computer lets the app's notifications through; false: it has none.
+ipcMain.handle('notify:test', () => notify('Switchboard', t('notify.test')) !== undefined)
 ipcMain.handle('bridge:connected', () => connected)
 // The bridge does not come up: the log's path and its last line, for the screen to show.
 ipcMain.handle('bridge:problem', () => {
@@ -428,6 +501,7 @@ ipcMain.handle('bridge:problem', () => {
   }
   return { log, last: (bridgeProblem || last).slice(0, 300) }
 })
+ipcMain.handle('folder:open', (_e, path: string) => (typeof path === 'string' && isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() ? platform().openPath(path) : t('term.noFolder', { path: String(path) })))
 ipcMain.handle('bridge:openLog', () => platform().openPath(join(DIR, 'bridge.log')))
 ipcMain.handle('bridge:command', (_e, sessionId: string, kind: string, payload: Record<string, unknown>) =>
   call('POST', '/commands', { sessionId, kind, payload }),
@@ -442,6 +516,7 @@ ipcMain.handle('bridge:send', (_e, sessionId: string, text: string, kind: string
 )
 // Element shots for screen comments; the prompt carries the path so the session can read the image.
 ipcMain.handle('shots:save', (_e, dataUrl: string): string | null => saveShot(join(DIR, 'shots'), dataUrl))
+ipcMain.handle('sessions:rename', (_e, sessionId: string, name: string) => call('POST', '/sessions/name', { sessionId: String(sessionId), name: String(name ?? '') }))
 ipcMain.handle('bridge:hold', (_e, id: number) => call('POST', `/questions/${Number(id)}/hold`))
 ipcMain.handle('bridge:forward', (_e, id: number, to: string) => call('POST', `/questions/${Number(id)}/forward`, { to: String(to) }))
 ipcMain.handle('bridge:approve', (_e, id: number, decision: string, note?: unknown) =>
@@ -482,7 +557,7 @@ startRotation({
   paths: () => accountPaths(terminalConfigDir()),
   terminal: typingTarget,
   open: async (run, account, resume) => {
-    const opened = run.agent === 'claude' ? openClaudeIn(run.cwd, { resume, account }) : await openAgentIn(call, run.cwd, run.agent, 100, 30, resume, account)
+    const opened = run.agent === 'claude' ? openClaudeIn(run.cwd, { resume, account }) : await openAgentIn(call, run.cwd, run.agent, { resume, account })
     if ('error' in opened) return opened
     send('term:opened', opened)
     const key = keyOfDock(opened.id)
@@ -504,6 +579,14 @@ agentDelivery = startAgentDelivery({
     }),
 })
 onTerminalsChange(() => void agentDelivery?.refresh())
+firstPrompts = startFirstPrompts({
+  call,
+  terminal: typingTarget,
+  left: (key, text) => send('term:promptLeft', { id: dockIdOf(key), text }),
+})
+onLaterPrompt(firstPrompts.hold)
+// Claude Code named its conversation: the session in that terminal is called so (POST /sessions/topic).
+onTerminalTopic((key, topic) => void call('POST', '/sessions/topic', { terminal: key, topic }).catch(() => undefined))
 }
 const send = (channel: string, payload: unknown) => platform().send(channel, payload)
 
@@ -512,7 +595,12 @@ function notify(title: string, body: string, onClick: () => void = () => platfor
   return platform().notificationsSupported() ? platform().notify(title, body, onClick) : undefined
 }
 
+const untilPass = createUntilPass({ call })
+const lastTerminals = createLastTerminals(join(DIR, 'open-terminals.json'))
+const folders = createWorkFolders({ call, root: join(DIR, 'worktrees') })
+
 let agentDelivery: ReturnType<typeof startAgentDelivery> | null = null
+let firstPrompts: ReturnType<typeof startFirstPrompts> | null = null
 
 // Once the shell is ready, before its window opens: the app key, this build's runtime copy and
 // launchers, the bridge, and the terminals a host kept running while the app was closed.

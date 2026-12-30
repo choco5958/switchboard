@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { GraphNode, WorktreeCheck } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { labelled, listed, t } from '../../shared/i18n'
 import { Button } from './ui'
 
-// The worktree of the node picked in the graph, in the properties panel under its rows: check
-// what would be lost, then remove it. Anything unsaved or unmerged needs a second press.
+// A step's own work folder, under its details (TaskView): check what would be lost, then remove
+// it. Anything unsaved or unmerged needs a second press.
 export function NodeWorktree({ node }: { node: GraphNode }) {
   const [check, setCheck] = useState<WorktreeCheck | null>(null)
   const [armed, setArmed] = useState(false)
@@ -13,7 +13,7 @@ export function NodeWorktree({ node }: { node: GraphNode }) {
   // A fresh check (or none) always needs its own second press.
   useEffect(() => setArmed(false), [check])
 
-  if (!node.worktree) return <p className="small quiet">{t('taskView.noWorktree')}</p>
+  if (!node.worktree) return null
   const worktree = node.worktree
 
   const inspect = async () => {
@@ -45,16 +45,15 @@ export function NodeWorktree({ node }: { node: GraphNode }) {
       {check && check.exists && (
         <ul className="small check">
           <li className={check.changed.length > 0 ? 'bad' : 'good'}>
-            {t('taskView.uncommitted', { n: check.changed.length })}
-            {check.changed.length > 0 ? `: ${check.changed.slice(0, 5).join(', ')}` : ''}
+            {check.changed.length > 0 ? labelled(t('taskView.uncommitted', { n: check.changed.length }), listed(check.changed.slice(0, 5))) : t('taskView.uncommitted', { n: 0 })}
           </li>
           <li className={check.merged ? 'good' : 'warn'}>{check.merged ? t('taskView.merged', { base: check.base }) : t('taskView.notMerged', { base: check.base })}</li>
           <li className={check.unpushed > 0 ? 'warn' : 'good'}>{t('taskView.unpushed', { n: check.unpushed })}</li>
           {check.loose > 0 && <li className="bad">{t('taskView.loose', { n: check.loose })}</li>}
-          {check.kept.length > 0 && <li className="bad">{`${t('taskView.kept', { n: check.kept.length })}: ${check.kept.slice(0, 5).join(', ')}`}</li>}
+          {check.kept.length > 0 && <li className="bad">{labelled(t('taskView.kept', { n: check.kept.length }), listed(check.kept.slice(0, 5)))}</li>}
           {check.users === null && <li className="warn">{t('taskView.usersUnread')}</li>}
           {check.users !== null && check.users.length > 0 && (
-            <li className="warn">{`${t('taskView.users', { n: check.users.length })}: ${check.users.slice(0, 5).join(', ')}`}</li>
+            <li className="warn">{labelled(t('taskView.users', { n: check.users.length }), listed(check.users.slice(0, 5)))}</li>
           )}
           {check.unread && <li className="bad">{t('taskView.unread')}</li>}
         </ul>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import type { Question } from '../shared/types'
-import { badgeText, firstLine, planNotification, retireShown, scanPending, scanReleased, scanRuns, scanStalled, switchedOff } from './notify'
+import type { BridgeState, Question } from '../shared/types'
+import { badgeText, finishedKey, firstLine, noticeName, planNotification, retireShown, scanFinished, scanPending, scanReleased, scanRuns, scanStalled, switchedOff } from './notify'
 
 const q = (id: number, status: Question['status'] = 'pending', question = `q${id}`): Question =>
   ({ id, status, question, project: 'proj', session_id: 's' }) as Question
@@ -40,9 +40,26 @@ describe('text helpers', () => {
   })
   test('plan: none, single, many', () => {
     expect(planNotification([])).toBeNull()
-    expect(planNotification([q(7, 'pending', 'first\nsecond')])).toEqual({ title: 'proj', body: 'first', questionId: 7 })
+    expect(planNotification([q(7, 'pending', 'first\nsecond')])).toEqual({ sessionId: 's', body: 'first', questionId: 7 })
     expect(planNotification([q(1), q(2)])).toEqual({ many: 2 })
   })
+})
+
+test('a session is called by its name, else its project', () => {
+  const sessions = [{ id: 'a', project: 'shop', topic: 'Fix the coupon' }, { id: 'b', project: 'blog' }] as BridgeState['sessions']
+  expect(noticeName({ sessions }, 'a')).toBe('Fix the coupon')
+  expect(noticeName({ sessions }, 'b')).toBe('blog')
+  expect(noticeName({ sessions }, 'gone')).toBe('Switchboard')
+})
+
+test('each ending of a session notifies once; the ones before launch do not', () => {
+  const first = scanFinished({ a: { at: 1, said: 'done' } }, null)
+  expect(first.fresh).toEqual([])
+  expect(scanFinished({ a: { at: 1, said: 'done' } }, first.ids).fresh).toEqual([])
+  const next = scanFinished({ a: { at: 5, said: 'again' }, b: { at: 2, said: '' } }, first.ids)
+  expect(next.fresh.map(end => [end.sessionId, end.said])).toEqual([['a', 'again'], ['b', '']])
+  expect(next.ids).toEqual(new Set([finishedKey('a', 5), finishedKey('b', 2)]))
+  expect(scanFinished(undefined, next.ids)).toEqual({ ids: new Set(), fresh: [] })
 })
 
 test('a stall notifies once, and again only after the session moved', () => {

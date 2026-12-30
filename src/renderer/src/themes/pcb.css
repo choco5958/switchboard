@@ -1,6 +1,5 @@
 /* 회로 기판: a dark green board. Copper and gold traces for borders and lines, silkscreen-white text, via-hole dots. */
 [data-theme='pcb'] {
-  --task-0: #e3b34f; --task-1: #64d48d; --task-2: #ea8a52; --task-3: #c7a2f0; --task-4: #56cbd9; --task-5: #f490ad;
   --bg: #0a2615;
   --panel: #0d311c;
   --panel-2: #123d25;
@@ -19,6 +18,7 @@
   --on-accent-soft: var(--text);
   --focus: var(--accent);
   --copper: #c58a3e;
+  --surface-border: 1px solid var(--copper);
   /* Gold pads with copper rims: nearly square corners and a copper ring around each card. */
   --r-md: 3px;
   --r-lg: 3px;
@@ -32,25 +32,13 @@
 
 /* Via holes on the board behind the main area. */
 [data-theme='pcb'] .main {
-  background-color: var(--bg);
-  background-image: radial-gradient(circle, rgba(197, 138, 62, 0.22) 1.2px, transparent 1.8px);
+  background-image: radial-gradient(circle, rgba(197, 138, 62, 0.14) 1.2px, transparent 1.8px);
   background-size: 18px 18px;
 }
-[data-theme='pcb'] h1,
-[data-theme='pcb'] h2,
-[data-theme='pcb'] h3,
-[data-theme='pcb'] .brand,
-[data-theme='pcb'] .badge,
-[data-theme='pcb'] .node .kind { font-family: var(--mono); letter-spacing: 0.04em; }
-[data-theme='pcb'] .card,
-[data-theme='pcb'] .surface:not(.sunk),
-[data-theme='pcb'] .node,
-[data-theme='pcb'] .dialog { border-color: var(--copper); }
-[data-theme='pcb'] .node,
-[data-theme='pcb'] .dialog { box-shadow: var(--shadow-surface); }
-[data-theme='pcb'] .node { border-width: 2px; }
-[data-theme='pcb'] .node[data-status="now"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 10px rgba(227, 179, 79, 0.35); }
-[data-theme='pcb'] .node[data-status="done"] { border-color: var(--good); }
-[data-theme='pcb'] .node[data-status="failed"] { border-color: var(--bad); }
+[data-theme='pcb'] :is(h1, h2, h3, .side-brand, .badge) { font-family: var(--mono); }
+[data-theme='pcb'] .dialog { box-shadow: var(--shadow-surface), var(--shadow-modal); }
+[data-theme='pcb'] .node { border-width: 2px; border-color: var(--copper); box-shadow: var(--shadow-surface); }
+[data-theme='pcb'] .node[data-status='now'] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+[data-theme='pcb'] .node[data-status='done'] { border-color: var(--good); }
+[data-theme='pcb'] .node[data-status='failed'] { border-color: var(--bad); }
 [data-theme='pcb'] .edge { stroke: var(--copper); stroke-width: 2; }
-[data-theme='pcb'] .stages li { border-top-width: 2px; }

@@ -168,17 +168,17 @@ test('the pane shows this session\'s flow, on every surface', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /세션 누적/ }))?.text).toBe('세션 누적 $2235.70')
     expect(await ui.find({ type: 'Text', text: /마지막 갱신 0초 전/ })).toBeDefined()
     expect((await ui.find({ key: 'tab-flow' }))?.text).toBe('1: 흐름 2')
-    expect((await ui.find({ key: 'tab-decisions' }))?.text).toBe('2: 결정 대기 1')
+    expect((await ui.find({ key: 'tab-decisions' }))?.text).toBe('2: 답할 질문 1')
     for (const [label, color] of [
-      [' 실행 1 ', 'warning'],
+      [' 진행 중 1 ', 'warning'],
       [' 완료 1 ', 'success'],
-      [' 작업 대기 1 ', 'suggestion'],
-      [' 결정 1 ', 'claude'],
+      [' 기다리는 작업 1 ', 'suggestion'],
+      [' 질문 1 ', 'claude'],
     ] as const) {
       expect((await ui.find({ type: 'Text', text: label }))?.props.backgroundColor).toBe(color)
     }
     expect((await ui.find({ type: 'Text', text: /^#12/ }))?.text).toBe('#12 산방서 DocumentIR 정답지 고도화')
-    expect((await ui.find({ type: 'Text', text: /2\/4/ }))?.text).toBe('██░░ 2/4  하는 중')
+    expect((await ui.find({ type: 'Text', text: /2\/4/ }))?.text).toBe('██░░ 2/4  진행 중')
     expect(await ui.find({ type: 'Text', text: 'feat/calc-edit-integration, PR #293, 오케스트레이터 계획' })).toBeDefined()
     // A box per node: kind and title, then owner and where it stands.
     expect(await ui.find({ type: 'Text', text: '✓ 구현 IR 추출' })).toBeDefined()
@@ -186,7 +186,7 @@ test('the pane shows this session\'s flow, on every surface', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /^서브에이전트, 지금, 2회/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '검토자, 남음' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '작업자 주석 고친 뒤 AI 검수 재채점' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '실행 중' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '진행 중' })).toBeDefined()
     expect((await ui.find({ key: 'agents-7' }))?.text).toBe('▸ 서브에이전트 2개 (끝난 1개 포함)')
     // Folded, the list keeps the running one, its node prefix left out.
     expect(await ui.find({ type: 'Text', text: '● AI 검수 재채점' })).toBeDefined()
@@ -214,10 +214,10 @@ test('keys 1 and 2 switch tabs, p toggles the local summary', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /^#12/ })).toBeDefined()
 
     await ui.press({ key: 'summary' })
-    expect(await ui.find({ type: 'Text', text: /노드 2\/4 끝, 지금 고도화 구현/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '작업 2개, 결정 대기 1건, 서브에이전트 실행 1개, 완료 1개' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /할 일 2\/4 끝, 지금 고도화 구현/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '작업 2개, 답할 질문 1개, 진행 중인 서브에이전트 1개, 완료 1개' })).toBeDefined()
     await ui.press({ key: 'summary' })
-    expect(await ui.find({ type: 'Text', text: /노드 2\/4 끝/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /할 일 2\/4 끝/ })).toBeUndefined()
     await ui.unmount()
   }
 })
@@ -250,7 +250,7 @@ test('a lost bridge keeps the last data and says so', async ($, on) => {
   await clock.advance(3000)
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /브리지 연결 안 됨/ }))?.text).toBe('브리지 연결 안 됨, 마지막 갱신 3초 전 (자동)')
+    expect((await ui.find({ type: 'Text', text: /Switchboard에 연결되지 않음/ }))?.text).toBe('Switchboard에 연결되지 않음, 마지막 갱신 3초 전 (자동)')
     expect(await ui.find({ type: 'Text', text: /^#12/ })).toBeDefined()
     await ui.unmount()
   }
@@ -258,7 +258,7 @@ test('a lost bridge keeps the last data and says so', async ($, on) => {
   w.isDown = false
   await clock.advance(3000)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /브리지 연결 안 됨/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Switchboard에 연결되지 않음/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -312,7 +312,7 @@ test('before the first answer the pane says it is loading', async ($, on) => {
   mock.clock(on, { now: 100_000 })
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: '브리지에서 불러오는 중' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '불러오는 중' })).toBeDefined()
     expect((await ui.find({ key: 'tab-flow' }))?.text).toBe('1: 흐름 0')
     await ui.unmount()
   }
@@ -396,7 +396,7 @@ test('the subagent list folds open and shows a transcript', async ($, on) => {
     await ui.press({ key: 'agents-7' })
     expect((await ui.find({ key: 'agents-7' }))?.text).toBe('▾ 서브에이전트 2개 (끝난 1개 포함)')
     expect(await ui.find({ type: 'Text', text: '○ IR 추출' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '끝' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '완료' })).toBeDefined()
 
     await ui.press({ key: 'open-a2' })
     expect(await ui.find({ type: 'Text', text: '요청: IR을 추출하세요' })).toBeDefined()
@@ -459,13 +459,13 @@ test('the band above the prompt says what runs and what waits', async ($, on) =>
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    const line = await ui.find({ type: 'Text', text: /^실행 중/ })
-    expect(line?.text).toBe('실행 중 1, 산방서 DocumentIR 정답지 고도화: 작업자 주석 고친…, 결정 대기 1')
+    const line = await ui.find({ type: 'Text', text: /^진행 중/ })
+    expect(line?.text).toBe('진행 중 1, 산방서 DocumentIR 정답지 고도화: 작업자 주석 고친…, 답할 질문 1')
     expect(line?.props.color).toBe('warning')
     await ui.unmount()
 
     const survey = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, hasSurvey: true } })
-    expect(await survey.find({ type: 'Text', text: /^실행 중/ })).toBeUndefined()
+    expect(await survey.find({ type: 'Text', text: /^진행 중/ })).toBeUndefined()
     expect(await survey.find({ type: 'Text', text: 'engine' })).toBeDefined()
     await survey.unmount()
   }
@@ -485,7 +485,7 @@ test('the band stays empty when nothing runs and nothing waits', async ($, on) =
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect(await ui.find({ type: 'Text', text: /실행 중/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /진행 중/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: 'engine' })).toBeDefined()
     await ui.unmount()
   }
@@ -520,11 +520,11 @@ test('with lang set to en, the pane, band, prompts and command speak English', a
     expect((await ui.find({ type: 'Text', text: /Session total/ }))?.text).toBe('Session total $2235.70')
     expect(await ui.find({ type: 'Text', text: 'Updated 0s ago (pane opened)' })).toBeDefined()
     expect((await ui.find({ key: 'tab-flow' }))?.text).toBe('1: Flow 2')
-    expect((await ui.find({ key: 'tab-decisions' }))?.text).toBe('2: Decisions 1')
-    for (const label of [' Running 1 ', ' Done 1 ', ' Waiting 1 ', ' Decisions 1 ']) {
+    expect((await ui.find({ key: 'tab-decisions' }))?.text).toBe('2: Questions 1')
+    for (const label of [' Running 1 ', ' Done 1 ', ' Waiting 1 ', ' Questions 1 ']) {
       expect(await ui.find({ type: 'Text', text: label })).toBeDefined()
     }
-    expect((await ui.find({ type: 'Text', text: /2\/4/ }))?.text).toBe('██░░ 2/4  Active')
+    expect((await ui.find({ type: 'Text', text: /2\/4/ }))?.text).toBe('██░░ 2/4  In progress')
     expect(await ui.find({ type: 'Text', text: 'feat/calc-edit-integration, PR #293, Orchestrator plan' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '✓ Build IR 추출' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Subagent, now, round/ })).toBeDefined()
@@ -534,8 +534,8 @@ test('with lang set to en, the pane, band, prompts and command speak English', a
     expect(await ui.find({ type: 'Text', text: /^Flow by task/ })).toBeDefined()
 
     await ui.press({ key: 'summary' })
-    expect(await ui.find({ type: 'Text', text: /: Work stage, Active, 2\/4 nodes done, now 고도화 구현/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: '2 tasks, 1 decision waiting, 1 subagent running, 1 done' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /: Work stage, In progress, 2\/4 steps done, now 고도화 구현/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '2 tasks, 1 question to answer, 1 subagent running, 1 done' })).toBeDefined()
     await ui.press({ key: 'summary' })
 
     await ui.press({ key: 'tab-decisions' })
@@ -546,7 +546,7 @@ test('with lang set to en, the pane, band, prompts and command speak English', a
   }
 
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await band.find({ type: 'Text', text: /^Running/ }))?.text).toMatch(/^Running 1, .*, Decisions waiting 1$/)
+  expect((await band.find({ type: 'Text', text: /^Running/ }))?.text).toMatch(/^Running 1, .*, Questions 1$/)
   await band.unmount()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })

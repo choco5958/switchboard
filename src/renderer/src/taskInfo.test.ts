@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { GraphNode, LogEvent, Question, Task, TermInfo } from '../../shared/types'
-import { artifactFromNotes, countLabel, flipTheme, isLight, nodeDetailKey, resetText, taskEvents, taskQuestions, terminalOf, testsFromNotes } from './taskInfo'
+import { artifactFromNotes, flipTheme, isLight, nodeDetailKey, resetText, taskEvents, taskQuestions, terminalOf, testsFromNotes } from './taskInfo'
 
 const task = (session_id: string): Task =>
   ({ id: session_id === 's1' ? 1 : 2, session_id, project: 'p', title: '같은 제목', stage: '작업', status: '하는 중' }) as Task
@@ -55,7 +55,7 @@ describe('top bar helpers', () => {
     expect(resetText('soon', now)).toBe('')
   })
   test('light switch goes to the light theme and back to the last dark one', () => {
-    expect(flipTheme('tvision', undefined, 'a3')).toEqual({ theme: 'metro', lastDark: 'tvision' })
+    expect(flipTheme('tvision', undefined, 'a3')).toEqual({ theme: 'a3light', lastDark: 'tvision' })
     expect(flipTheme('metro', 'tvision', 'a3')).toEqual({ theme: 'tvision', lastDark: 'tvision' })
     expect(flipTheme('metro', undefined, 'a3').theme).toBe('a3')
   })
@@ -66,16 +66,12 @@ describe('top bar helpers', () => {
     expect(flipTheme('solarizeddark', 'nord', 'a3')).toEqual({ theme: 'solarizedlight', lastDark: 'solarizeddark' })
     expect(flipTheme('solarizedlight', 'nord', 'a3')).toEqual({ theme: 'solarizeddark', lastDark: 'solarizeddark' })
     expect(flipTheme('githublight', 'nord', 'a3')).toEqual({ theme: 'nord', lastDark: 'nord' })
-    expect(flipTheme('dracula', undefined, 'a3')).toEqual({ theme: 'metro', lastDark: 'dracula' })
+    expect(flipTheme('dracula', undefined, 'a3')).toEqual({ theme: 'a3light', lastDark: 'dracula' })
   })
   test('the default theme flips to its own light half and back', () => {
     expect(isLight('a3light')).toBe(true)
     expect(flipTheme('a3', undefined, 'a3')).toEqual({ theme: 'a3light', lastDark: 'a3' })
     expect(flipTheme('a3light', 'nord', 'a3')).toEqual({ theme: 'a3', lastDark: 'a3' })
-  })
-  test('scoped counts show the total too', () => {
-    expect(countLabel('결정', 3, null)).toBe('결정 3')
-    expect(countLabel('결정', 3, 1)).toBe('결정 1 (전체 3)')
   })
 })
 

@@ -1,34 +1,29 @@
 import type { Task } from '../../../shared/types'
-import { clock } from '../model'
-import { NumberBadge } from '../parts'
-import { t } from '../../../shared/i18n'
+import { ago, clock } from '../model'
+import { listed, t } from '../../../shared/i18n'
 import { Button, EmptyState } from '../ui'
 
+// Tasks put away once they were done, with what came of them.
 export function ArchivePage({ archived, onRestore }: { archived: Task[]; onRestore: (id: number) => void }) {
+  if (archived.length === 0) return <EmptyState>{t('archive.empty')}</EmptyState>
   return (
-    <div className="card wide">
-      <h1>{t('rail.archive')}</h1>
-      <p className="quiet small">{t('archive.intro')}</p>
-      {archived.length === 0 && <EmptyState>{t('sidebar.noArchived')}</EmptyState>}
-      <table className="history archive-table">
-        <tbody>
-          {archived.map(task => (
-            <tr key={task.id}>
-              <td>
-                <NumberBadge task={task} />
-              </td>
-              <td>{task.title}</td>
-              <td className="quiet">{task.project}</td>
-              <td className="quiet">{task.archived_at ? clock(task.archived_at) : ''}</td>
-              <td className="archive-action">
-                <Button variant="link" onClick={() => onRestore(task.id)}>
-                  {t('sidebar.restore')}
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="lines">
+      {archived.map(task => (
+        <li key={task.id} className="line">
+          <div className="line-main">
+            <span className="line-text">
+              <span className="line-title">{task.title}</span>
+              {task.result && <span className="line-answer">{task.result}</span>}
+              <span className="line-about" title={task.archived_at ? clock(task.archived_at) : undefined}>
+                {listed([task.project, task.artifact, task.archived_at && t('archive.when', { ago: ago(task.archived_at) })])}
+              </span>
+            </span>
+          </div>
+          <Button size="sm" onClick={() => onRestore(task.id)}>
+            {t('sidebar.restore')}
+          </Button>
+        </li>
+      ))}
+    </ul>
   )
 }

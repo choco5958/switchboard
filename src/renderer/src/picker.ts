@@ -10,6 +10,7 @@
 // memo popover next to the element. 저장 sends SAVE, 취소 or Esc sends CANCEL.
 // Esc with no popover sends EXIT; ⌥M sends TOGGLE (the host owns the mode).
 import { t } from '../../shared/i18n'
+import { MAC } from './shortcuts'
 
 export const PICK_PREFIX = '__CLAUDE_IDE_PICK__'
 export const SAVE_PREFIX = '__CLAUDE_IDE_SAVE__'
@@ -188,6 +189,12 @@ export class CaptureLimiter {
   }
 }
 
+// What the popover is drawn with: the app's own tokens, handed over each time comment mode turns
+// on. The page has its own styles and never sees the app's.
+const LOOK = ['--float', '--bg', '--text', '--quiet', '--line', '--line-strong', '--accent', '--accent-soft', '--warn', '--on-warn', '--btn-bg', '--btn-line', '--btn-primary-bg', '--btn-primary-text', '--focus', '--shadow-pop', '--r-md', '--r-lg', '--sans'] as const
+export type PickerLook = Partial<Record<(typeof LOOK)[number], string>>
+export const pickerLook = (token: (name: string) => string): PickerLook => Object.fromEntries(LOOK.map(name => [name, token(name).trim()]).filter(([, value]) => value))
+
 // Text for the popover markup, which sits inside a single-quoted string of the source.
 const attr = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
@@ -205,23 +212,25 @@ export const pickerSource = (nonce: string): string => `(() => {
   // Closed, so the page cannot reach the memo box and fill or save it.
   const root = host.attachShadow({ mode: 'closed' })
   root.innerHTML = '<style>' +
-    '.box{position:fixed;pointer-events:none;border:2px solid #5b8cff;background:rgba(91,140,255,.12);border-radius:3px;display:none}' +
-    '.box.sel{border-color:#f2b84b;background:rgba(242,184,75,.14)}' +
-    '.pop{position:fixed;display:none;width:320px;pointer-events:auto;padding:10px;border:1px solid #2a3354;border-radius:10px;background:#161c30;color:#dde3f3;font:13px/1.5 Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45)}' +
-    '.crumbs{margin-bottom:6px;color:#8b95b5;font-size:12px;word-break:keep-all}' +
-    '.crumbs b{color:#dde3f3;font-weight:600}' +
-    'textarea{box-sizing:border-box;width:100%;min-height:72px;padding:8px;border:1px solid #2a3354;border-radius:8px;background:#0f1424;color:#dde3f3;font:inherit;resize:vertical;outline:none}' +
-    'textarea:focus{border-color:#5b8cff}' +
-    '.row{display:flex;align-items:center;gap:6px;margin-top:8px}' +
-    '.hint{flex:1;color:#8b95b5;font-size:11px}' +
-    'button{padding:4px 12px;border:1px solid #2a3354;border-radius:6px;background:#1c2440;color:#dde3f3;font:inherit;cursor:pointer}' +
-    'button.save{background:#5b8cff;border-color:#5b8cff;color:#fff}' +
-    'button:disabled{opacity:.45;cursor:default}' +
-    '.mark{position:fixed;display:grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#f2b84b;color:#0f1424;font:700 11px/18px sans-serif;pointer-events:none}' +
+    '.box{position:fixed;pointer-events:none;border:2px solid var(--accent);background:var(--accent-soft);border-radius:4px;display:none}' +
+    '.box.sel{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}' +
+    '.pop{position:fixed;display:none;box-sizing:border-box;width:min(340px,calc(100vw - 16px));pointer-events:auto;padding:12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--float);color:var(--text);font:14px/1.5 var(--sans);text-align:left;box-shadow:var(--shadow-pop)}' +
+    '.crumbs{margin-bottom:8px;color:var(--quiet);font-size:13px;word-break:keep-all;overflow-wrap:anywhere}' +
+    '.crumbs b{color:var(--text);font-weight:500}' +
+    'textarea{box-sizing:border-box;display:block;width:100%;min-height:76px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--bg);color:var(--text);font:inherit;resize:vertical;outline:none}' +
+    'textarea::placeholder{color:var(--quiet);opacity:1}' +
+    'textarea:focus{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}' +
+    '.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}' +
+    '.hint{flex:1;color:var(--quiet);font-size:12px}' +
+    'button{min-height:34px;padding:0 12px;border:1px solid var(--btn-line);border-radius:var(--r-md);background:var(--btn-bg);color:var(--text);font:inherit;font-weight:500;cursor:pointer}' +
+    'button.save{background:var(--btn-primary-bg);border-color:var(--btn-primary-bg);color:var(--btn-primary-text)}' +
+    'button:disabled{opacity:.5;cursor:default}' +
+    'button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}' +
+    '.mark{position:fixed;box-sizing:border-box;min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:var(--warn);color:var(--on-warn);font:600 12px/20px var(--sans);text-align:center;pointer-events:none}' +
     '</style>' +
     '<div class="box hover"></div><div class="box sel"></div><div class="marks"></div>' +
-    '<div class="pop"><div class="crumbs"></div><textarea placeholder="${attr(t('picker.placeholder'))}"></textarea>' +
-    '<div class="row"><span class="hint">${attr(t('picker.hint'))}</span><button class="cancel">${attr(t('picker.cancel'))}</button><button class="save" disabled>${attr(t('picker.save'))}</button></div></div>'
+    '<div class="pop"><div class="crumbs"></div><textarea placeholder="${attr(t('picker.placeholder'))}" aria-label="${attr(t('picker.placeholder'))}"></textarea>' +
+    '<div class="row"><span class="hint">${attr(t('picker.hint', { key: MAC ? '⌘Enter' : 'Ctrl+Enter' }))}</span><button class="cancel">${attr(t('picker.cancel'))}</button><button class="save" disabled>${attr(t('picker.save'))}</button></div></div>'
   document.documentElement.appendChild(host)
   const hover = root.querySelector('.hover')
   const sel = root.querySelector('.sel')
@@ -389,8 +398,9 @@ export const pickerSource = (nonce: string): string => `(() => {
   addEventListener('scroll', redraw, true)
   addEventListener('resize', redraw)
   window.__claudeIde = {
-    set(value) {
+    set(value, look) {
       on = value
+      for (const name in look) host.style.setProperty(name, look[name])
       hover.style.display = 'none'
       if (!on) cancel()
       document.documentElement.style.cursor = on ? 'crosshair' : ''

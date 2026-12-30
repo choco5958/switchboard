@@ -1,6 +1,7 @@
 // Rows as the bridge's GET /state returns them.
 import type { DevTarget } from './devtargets'
 import type { Activity } from './stall'
+import type { WorkFolder } from './workFolders'
 
 export type Option = { key: string; label: string }
 
@@ -14,6 +15,11 @@ export type Session = {
   agent?: string // the agent CLI: 'claude', 'codex', 'custom-...' (src/shared/agents.ts)
   terminal?: string // the app terminal it runs in, '' when outside the app (in the renderer: its dock id, or 'closed')
   abilities?: string // what its client does beyond the tools, comma separated (bridge/server.ts ABILITIES); '' from before
+  // What it is called (src/shared/sessionName.ts): by the person, by its CLI, by its first instruction.
+  name?: string
+  topic?: string
+  asked?: string
+  tracked?: number // 1: its folder was kept at the start, so what changed since can be shown
 }
 
 export type SessionUsage = {
@@ -126,6 +132,10 @@ export type BridgeState = {
   sessions: Session[]
   live?: string[] // sessions whose delivery stream is open now
   activity?: Record<string, Activity> // what each session's turn is doing (src/shared/stall.ts)
+  // Sessions that are done and wait for nothing, with the first part of their last answer (bridge/server.ts finish).
+  finished?: Record<string, { at: number; said: string; stopped?: boolean }>
+  loops?: Record<string, Loop>
+  goesOn?: string[] // sessions a usage limit cut off that go on by themselves once it lifts
   routines?: Routine[]
   approvals?: Approval[] // the newest 30 permission asks (bridge: POST /approvals)
   routineRuns?: RoutineRun[] // the newest 100
@@ -184,6 +194,9 @@ export type DevGit = { ok: boolean; branch: string; commit: string; subject: str
 
 export type DevResult = { ok: boolean; out: string }
 
+// What a CLI's own menu asks (src/main/agentInput.ts menuAsks).
+export type TermAsking = 'trust' | 'menu'
+
 export type TermInfo = {
   id: string
   project: string
@@ -193,7 +206,27 @@ export type TermInfo = {
   alive: boolean
   exitCode: number | null
   agent?: string // an agent CLI other than Claude Code (src/shared/agents.ts)
+  asking?: TermAsking // its screen shows a menu of the CLI's own that waits for the person
 }
+
+// How a terminal starts its agent: a past conversation to go on with, the account to run on, the
+// ccr slot, the person's first instruction, and a name for it.
+export type AgentStart = { slot?: number; resume?: string; account?: number; prompt?: string; title?: string }
+
+// An agent's terminal that was open when the app last went down (src/main/lastTerminals.ts).
+// `resume`: its conversation's id, or CONTINUE_LAST; `working`: it was in the middle of something.
+export type LastTerminal = { id: string; cwd: string; agent: string; title: string; resume: string; working: boolean; at: number }
+
+// A page some server on this computer shows (src/main/localPages.ts).
+export type LocalPage = { url: string; title: string }
+
+// "Until it passes" (src/main/untilPass.ts): the command a session is kept at until it passes.
+// `tries`: how often its failure went to the session so far. `why` it gave up: after `max` tries, a
+// try that changed nothing, or a session that is gone.
+export type Loop = { command: string; max: number; tries: number; state: 'working' | 'checking' | 'passed' | 'gaveUp'; why?: 'max' | 'same' | 'gone' }
+
+// What a session's own work folder holds (src/main/workFolders.ts), before it is removed.
+export type WorkCheck = WorktreeCheck & { safe: boolean; ahead: number }
 
 export type IdeApi = {
   state: () => Promise<BridgeState | null>
@@ -221,25 +254,48 @@ export type IdeApi = {
   devGit: (repo: string) => Promise<DevGit>
   devStatus: (target: DevTarget) => Promise<DevStatus>
   devLog: (id: string) => Promise<string[]>
+  // The pages running on this computer now; `ports`: some to look at besides the usual ones.
+  localPages: (ports: number[]) => Promise<LocalPage[]>
   onDevChange: (listener: (event: { id: string }) => void) => () => void
   onChange: (listener: (event: { type: string }) => void) => () => void
   onConnection: (listener: (connected: boolean) => void) => () => void
   onNotifyOpen: (listener: (questionId: number) => void) => () => void
+  onNotifySession: (listener: (sessionId: string) => void) => () => void
+  testNotice: () => Promise<boolean>
+  // "Until it passes" for a session, and the commands its folder has to check itself with.
+  loopStart: (sessionId: string, command: string, max: number) => Promise<{ ok: boolean; error?: string }>
+  loopStop: (sessionId: string) => Promise<void>
+  loopCommands: (cwd: string) => Promise<string[]>
+  // The terminals open when the app last went down: the list, opening some again, putting it away.
+  lastList: () => Promise<LastTerminal[]>
+  lastOpen: (ids: string[]) => Promise<{ failed: string[] }>
+  lastDrop: () => Promise<void>
+  // A work folder of its own for a session: whether a folder can give one, making it (`at`: where
+  // the session starts in it), what it holds, and removing it.
+  workCan: (cwd: string) => Promise<{ ok: boolean; changed: number }>
+  workMake: (cwd: string, text: string) => Promise<{ folder: WorkFolder; at: string } | { error: string }>
+  workCheck: (path: string) => Promise<WorkCheck | null>
+  workRemove: (path: string, force: boolean) => Promise<{ ok: boolean; error?: string; kept?: string }>
   termList: () => Promise<TermInfo[]>
   // account: the account to run on (src/shared/accounts.ts); left out, the first free one.
-  termOpen: (cwd: string, claude: boolean, cols: number, rows: number, slot?: number, resume?: string, account?: number) => Promise<TermInfo | { error: string }>
+  termOpen: (cwd: string, claude: boolean, cols: number, rows: number, more?: AgentStart) => Promise<TermInfo | { error: string }>
   // Agent CLIs other than Claude Code: a terminal running one, and which ones are installed.
-  termOpenAgent: (cwd: string, agentId: string, cols: number, rows: number, resume?: string, account?: number) => Promise<TermInfo | { error: string }>
+  termOpenAgent: (cwd: string, agentId: string, cols: number, rows: number, more?: AgentStart) => Promise<TermInfo | { error: string }>
   detectAgents: (force?: boolean) => Promise<AgentDetect>
   termBuffer: (id: string) => Promise<{ data: string; seq: number }>
   termWrite: (id: string, data: string) => void
+  // Answers a CLI's "trust this folder" menu with yes; false when it has to be picked by hand.
+  termTrust: (id: string) => Promise<boolean>
   termResize: (id: string, cols: number, rows: number) => void
   termClose: (id: string) => Promise<boolean>
   pickFolder: () => Promise<string | null>
+  openFolder: (path: string) => Promise<string>
   // Whether the terminals keep running after the app quits (a terminal host runs them).
   termKeeps: () => Promise<boolean>
   onTermData: (listener: (event: { id: string; data: string; seq: number }) => void) => () => void
   onTermExit: (listener: (event: { id: string; exitCode: number }) => void) => () => void
+  onTermAsking: (listener: (event: { id: string; asking: TermAsking | null }) => void) => () => void
+  onTermPromptLeft: (listener: (event: { id?: string; text: string }) => void) => () => void
   onTermOpened: (listener: (term: TermInfo) => void) => () => void
   accountInfo: () => Promise<AccountInfo | null>
   measureAccounts: () => Promise<AccountInfo | null>
@@ -258,6 +314,7 @@ export type IdeApi = {
   onUpdateStatus: (listener: (status: UpdateStatus) => void) => () => void
   // Feature area: past Claude Code conversations on this computer (src/main/sessionHistory.ts).
   sessionHistory: (query: string) => Promise<PastSessions>
+  renameSession: (sessionId: string, name: string) => Promise<Reply>
 }
 
 // One past Claude Code conversation, from its transcript. folder: the project folder name

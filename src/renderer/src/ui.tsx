@@ -4,24 +4,26 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
 import { Icon, type IconName, type IconSize } from './Icons'
 import { composing } from './ime'
 import { t } from '../../shared/i18n'
 
-// The shared parts of every screen: buttons, icon buttons, badges, fields, surfaces, menus, tabs,
-// dialogs, notices and empty states. Each one is a class in styles.css ("Parts") drawn from the
-// tokens, so a theme changes them through its tokens. GalleryPage shows every variant and state.
+// The shared parts of every screen: buttons, icon buttons, badges, fields, surfaces, menus, pickers,
+// segments, choices, dialogs, notices, empty states, pages and setting rows. Each one is a class in
+// styles.css ("Parts") drawn from the tokens, so a theme changes them through its tokens.
+// GalleryPage shows every variant and state.
 // Parts that know about tasks and questions stay in parts.tsx.
 
 export const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ')
@@ -32,13 +34,13 @@ export function reducedMotion(): boolean {
 }
 
 // Buttons. default is the plain one; primary is the one action a screen leads to; danger loses
-// something; ghost has no border until hovered; link reads as text.
+// something; ghost has no border until hovered; link reads as text. lg is for a screen's one step.
 export type ButtonVariant = 'default' | 'primary' | 'danger' | 'ghost' | 'link'
-export type ButtonSize = 'md' | 'sm'
+export type ButtonSize = 'lg' | 'md' | 'sm'
 
 export function buttonClass(variant: ButtonVariant = 'default', size: ButtonSize = 'md', extra?: string): string {
   if (variant === 'link') return cx('link', size === 'sm' && 'small', extra)
-  return cx('btn', variant !== 'default' && `btn-${variant}`, size === 'sm' && 'btn-sm', extra)
+  return cx('btn', variant !== 'default' && `btn-${variant}`, size !== 'md' && `btn-${size}`, extra)
 }
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }
@@ -114,16 +116,12 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   return <textarea ref={ref} className={fieldClass({ compact, mono }, cx('input-area', className))} {...rest} />
 })
 
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & FieldLook>(function Select({ compact, mono, className, ...rest }, ref) {
-  return <select ref={ref} className={fieldClass({ compact, mono }, cx('input-select', className))} {...rest} />
-})
-
 // Surfaces: a bordered panel. sunk sits one step deeper (panel-2) inside another surface; pad is
 // sm (8px) or md (12px); interactive brightens the border on hover; on is the selected one (an
 // accent-soft tint and a 2px bar on the left edge); tone colours the border for a waiting ask.
 type SurfaceLook = { pad?: 'sm' | 'md' | 'none'; sunk?: boolean; interactive?: boolean; on?: boolean; tone?: Tone }
 
-export function surfaceClass({ pad = 'md', sunk, interactive, on, tone }: SurfaceLook, extra?: string): string {
+function surfaceClass({ pad = 'md', sunk, interactive, on, tone }: SurfaceLook, extra?: string): string {
   return cx('surface', sunk && 'sunk', pad !== 'none' && `pad-${pad}`, interactive && 'interactive', on && 'on', tone && tone !== 'neutral' && `tone-${tone}`, extra)
 }
 
@@ -136,7 +134,7 @@ export function EmptyState({ title, children, action, className }: { title?: Rea
   return (
     <div className={cx('empty-state', className)}>
       {title && <p className="empty-title">{title}</p>}
-      {children && <div className="empty-body">{children}</div>}
+      {children && <div>{children}</div>}
       {action && <div className="empty-action">{action}</div>}
     </div>
   )
@@ -161,35 +159,51 @@ export function Notice({
 }) {
   return (
     <div className={cx('notice', `notice-${tone}`, bar && 'notice-bar', className)} role={tone === 'error' ? 'alert' : 'status'}>
-      {title && <b className="notice-title">{title}</b>}
-      {children && <span className="notice-body">{children}</span>}
+      {title && <b>{title}</b>}
+      {children && <span>{children}</span>}
       {action}
     </div>
   )
 }
 
-// Menus: a list of actions that pops out of a button. The first entry takes focus; the arrows,
-// Home and End move; Esc closes and puts focus back where it was; Tab and a click outside close.
-// `within` is the box the menu belongs to (with its button), so pressing that button again only
-// toggles it.
+// Menus: a list of actions that pops out of a button. The chosen entry (else the first) takes focus;
+// the arrows, Home, End and a typed first letter move; Esc closes and puts focus back where it was;
+// Tab, a scroll and a click outside close. `within` is the box the menu belongs to (with its
+// button), so pressing that button again only toggles it. The menu hangs from that box, above it
+// when there is no room under it, and never leaves the window (`end`: lined up with its right edge).
 type MenuApi = { close: (refocus: boolean) => void }
 const MenuContext = createContext<MenuApi>({ close: () => undefined })
+const ITEMS = '[role^="menuitem"]'
+const GAP = 4
+const EDGE = 8
+
+export function menuPlace(anchor: { left: number; right: number; top: number; bottom: number }, size: { width: number; height: number }, view: { width: number; height: number }, end: boolean): CSSProperties {
+  const under = view.height - anchor.bottom - GAP - EDGE
+  const over = anchor.top - GAP - EDGE
+  const up = size.height > under && over > under
+  const left = Math.max(EDGE, Math.min(end ? anchor.right - size.width : anchor.left, view.width - size.width - EDGE))
+  return { left, ...(up ? { bottom: view.height - anchor.top + GAP } : { top: anchor.bottom + GAP }), maxHeight: Math.max(up ? over : under, 120) }
+}
 
 export function Menu({
   label,
   onClose,
   within,
+  end = false,
   className,
   children,
 }: {
   label: string
   onClose: () => void
   within?: RefObject<HTMLElement | null>
+  end?: boolean
   className?: string
   children: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
+  // Measured at the corner: near the right edge of the window it would be squeezed by what is left there.
+  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden', left: 0, top: 0 })
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const api = useRef<MenuApi>({
@@ -199,19 +213,38 @@ export function Menu({
     },
   })
 
+  useLayoutEffect(() => {
+    const menu = box.current
+    const anchor = within?.current ?? menu?.parentElement
+    if (!menu || !anchor) return
+    setPlace(menuPlace(anchor.getBoundingClientRect(), { width: menu.offsetWidth, height: menu.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, end))
+  }, [within, end])
+
   useEffect(() => {
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-    const outside = (event: MouseEvent) => {
+    const menu = box.current
+    const first = menu?.querySelector<HTMLElement>(`${ITEMS}[aria-checked="true"]`) ?? menu?.querySelector<HTMLElement>(ITEMS)
+    first?.focus({ preventScroll: true })
+    const outside = (event: Event) => {
       const target = event.target as Node
-      if (!box.current?.contains(target) && !within?.current?.contains(target)) closeRef.current()
+      if (!menu?.contains(target) && !within?.current?.contains(target)) closeRef.current()
+    }
+    // What it hangs from moves under a scroll or a resize, so it closes.
+    const moved = (event: Event) => {
+      if (!(event.target instanceof Node && menu?.contains(event.target))) closeRef.current()
     }
     document.addEventListener('mousedown', outside)
-    return () => document.removeEventListener('mousedown', outside)
+    document.addEventListener('scroll', moved, true)
+    window.addEventListener('resize', moved)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('scroll', moved, true)
+      window.removeEventListener('resize', moved)
+    }
   }, [within])
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+    const items = [...(box.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])]
     const at = items.indexOf(document.activeElement as HTMLElement)
     const focus = (i: number) => items[(i + items.length) % items.length]?.focus()
     const moves: Record<string, () => void> = {
@@ -222,7 +255,9 @@ export function Menu({
       Escape: () => api.current.close(true),
     }
     if (event.key === 'Tab') return closeRef.current()
-    const move = moves[event.key]
+    const letter = event.key.length === 1 && event.key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey ? event.key.toLowerCase() : ''
+    const found = letter ? [...items.slice(at + 1), ...items.slice(0, at + 1)].find(item => item.textContent?.trim().toLowerCase().startsWith(letter)) : undefined
+    const move = moves[event.key] ?? (found && (() => found.focus()))
     if (!move) return
     event.preventDefault()
     event.stopPropagation()
@@ -231,7 +266,7 @@ export function Menu({
 
   return (
     <MenuContext.Provider value={api.current}>
-      <div ref={box} role="menu" aria-label={label} className={cx('menu', className)} onKeyDown={keys}>
+      <div ref={box} role="menu" aria-label={label} className={cx('menu', className)} style={place} onKeyDown={keys}>
         {children}
       </div>
     </MenuContext.Provider>
@@ -239,13 +274,22 @@ export function Menu({
 }
 
 // One entry. Choosing it closes the menu and puts focus back first, so whatever it opens can take
-// focus after.
-export function MenuItem({ onSelect, icon, className, children, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { onSelect: () => void; icon?: IconName }) {
+// focus after. checked: one of several values, the current one marked. hint: a line under it.
+export function MenuItem({
+  onSelect,
+  icon,
+  checked,
+  hint,
+  className,
+  children,
+  ...rest
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { onSelect: () => void; icon?: IconName; checked?: boolean; hint?: ReactNode }) {
   const menu = useContext(MenuContext)
   return (
     <button
       type="button"
-      role="menuitem"
+      role={checked === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={checked}
       tabIndex={-1}
       className={cx('menu-item', className)}
       onClick={() => {
@@ -255,100 +299,162 @@ export function MenuItem({ onSelect, icon, className, children, ...rest }: Omit<
       {...rest}
     >
       {icon && <Icon name={icon} size="sm" />}
-      {children}
+      <span className="menu-text">
+        <span className="menu-label">{children}</span>
+        {hint && <span className="menu-hint">{hint}</span>}
+      </span>
+      {checked && <Icon name="check" size="sm" />}
     </button>
   )
+}
+
+// Text in a menu that is not an entry: what the entries under it are.
+export function MenuTitle({ children }: { children: ReactNode }) {
+  return <div className="menu-title">{children}</div>
 }
 
 export function MenuSeparator() {
   return <hr className="menu-sep" />
 }
 
-// Tabs. Only the selected tab is in the Tab order; the arrows, Home and End move along the row and
-// select. A tab's close button sits beside the tab, not inside it, with its own name; the middle
-// mouse button and Delete close a tab as well. The selected tab's mark is the --tab-indicator token.
-export type TabItem = {
-  key: string
-  label: ReactNode
-  title?: string
+// A choice among several, drawn by the app: a button with the current one, which opens a menu of
+// them (MenuItem checked). `label` says what is chosen, on the button too with `named`; `value` left
+// out shows `placeholder`.
+export function Picker({
+  label,
+  named,
+  value,
+  placeholder,
+  icon,
+  disabled,
+  end,
+  className,
+  children,
+}: {
+  label: string
+  named?: boolean
+  value?: ReactNode
+  placeholder?: string
+  icon?: IconName
+  disabled?: boolean
+  end?: boolean
   className?: string
-  close?: { label: string; onClose: () => void; content?: ReactNode; title?: string; className?: string; onBlur?: () => void }
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  return (
+    <span ref={box} className={cx('picker', className)}>
+      <button type="button" className="picker-button" title={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(on => !on)}>
+        {named ? <span className="picker-label">{label}</span> : <VisuallyHidden>{`${label}: `}</VisuallyHidden>}
+        {icon && <Icon name={icon} size="sm" />}
+        <span className={cx('picker-value', value === undefined && 'empty')}>{value ?? placeholder}</span>
+        <Icon name="chevronDown" size="sm" />
+      </button>
+      {open && (
+        <Menu label={label} within={box} end={end} className="picker-menu" onClose={() => setOpen(false)}>
+          {children}
+        </Menu>
+      )}
+    </span>
+  )
 }
 
-export function TabList({
+// The arrows in a radio group: they move to the next one and choose it, as the system's own do.
+function radioStep<K extends string>(event: KeyboardEvent, i: number, items: readonly { key: K }[], onChange: (key: K) => void, box: HTMLElement | null) {
+  const by = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+  if (!by) return
+  event.preventDefault()
+  const to = (i + by + items.length) % items.length
+  onChange(items[to]!.key)
+  box?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus()
+}
+
+// One of several, a line each, the one in use marked as a radio button is: for values that need a
+// word of explanation, or that a person should see all of at once.
+export function Choices<K extends string>({
   label,
   items,
-  active,
-  onSelect,
+  value,
+  onChange,
   className,
 }: {
   label: string
-  items: TabItem[]
-  active: string
-  onSelect: (key: string) => void
+  items: readonly { key: K; label: ReactNode; hint?: ReactNode; lang?: string }[]
+  value: K
+  onChange: (key: K) => void
   className?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const go = (from: number, key: string) => {
-    const last = items.length - 1
-    const to = key === 'ArrowRight' ? (from >= last ? 0 : from + 1) : key === 'ArrowLeft' ? (from <= 0 ? last : from - 1) : key === 'Home' ? 0 : last
-    const next = items[to]
-    if (!next) return
-    onSelect(next.key)
-    box.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus()
-  }
   return (
-    <div ref={box} role="tablist" aria-label={label} className={cx('tablist', className)}>
-      {items.map((item, i) => {
-        const on = item.key === active
-        return (
-          <div key={item.key} role="presentation" className={cx('tab-item', on && 'on', item.className)}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={on}
-              tabIndex={on ? 0 : -1}
-              className={cx('tab', on && 'on')}
-              title={item.title}
-              onClick={() => onSelect(item.key)}
-              // The middle button closes a tab, as in a browser; pressing it down would start autoscroll.
-              onMouseDown={event => {
-                if (event.button === 1) event.preventDefault()
-              }}
-              onAuxClick={event => {
-                if (event.button !== 1 || !item.close) return
-                event.preventDefault()
-                item.close.onClose()
-              }}
-              onKeyDown={event => {
-                if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
-                  event.preventDefault()
-                  go(i, event.key)
-                } else if (event.key === 'Delete' && item.close) {
-                  event.preventDefault()
-                  item.close.onClose()
-                }
-              }}
-            >
-              {item.label}
-            </button>
-            {item.close && (
-              <IconButton
-                icon="close"
-                size="sm"
-                label={item.close.label}
-                title={item.close.title}
-                tabIndex={on ? 0 : -1}
-                className={cx('tab-close', item.close.className)}
-                onBlur={item.close.onBlur}
-                onClick={item.close.onClose}
-              >
-                {item.close.content}
-              </IconButton>
-            )}
-          </div>
-        )
-      })}
+    <div ref={box} role="radiogroup" aria-label={label} className={cx('choices', className)}>
+      {items.map((item, i) => (
+        <button
+          key={item.key}
+          type="button"
+          role="radio"
+          lang={item.lang}
+          aria-checked={item.key === value}
+          tabIndex={item.key === value ? 0 : -1}
+          className="choice"
+          onClick={() => onChange(item.key)}
+          onKeyDown={event => radioStep(event, i, items, onChange, box.current)}
+        >
+          <span className="choice-text">
+            {item.label}
+            {item.hint && <span className="choice-hint">{item.hint}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// Something put away under its name: a press opens it, the chevron turns.
+export function Fold({ title, open, className, children }: { title: ReactNode; open?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <details className={cx('fold', className)} open={open}>
+      <summary>
+        <Icon name="expand" size="sm" />
+        {title}
+      </summary>
+      {children}
+    </details>
+  )
+}
+
+// Two to five values side by side, one in use: a radio group the arrows move through.
+export function Segmented<K extends string>({
+  label,
+  items,
+  value,
+  onChange,
+  className,
+}: {
+  label: string
+  items: readonly { key: K; label: ReactNode; icon?: IconName }[]
+  value: K
+  onChange: (key: K) => void
+  className?: string
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={box} role="radiogroup" aria-label={label} className={cx('segmented', className)}>
+      {items.map((item, i) => (
+        <button
+          key={item.key}
+          type="button"
+          role="radio"
+          aria-checked={item.key === value}
+          tabIndex={item.key === value ? 0 : -1}
+          className={cx('segment', item.key === value && 'on')}
+          onClick={() => onChange(item.key)}
+          onKeyDown={event => radioStep(event, i, items, onChange, box.current)}
+        >
+          {item.icon && <Icon name={item.icon} size="sm" />}
+          {item.label}
+        </button>
+      ))}
     </div>
   )
 }
@@ -414,6 +520,61 @@ export function Dialog({
   )
 }
 
+// Asked before something that can not be taken back: what it is, what goes with it, and a button
+// that says what it does. Focus starts on the way out.
+export function Confirm({ title, action, disabled, onConfirm, onClose, children }: { title: string; action: string; disabled?: boolean; onConfirm: () => void; onClose: () => void; children?: ReactNode }) {
+  const stay = useRef<HTMLButtonElement>(null)
+  return (
+    <Dialog label={title} onClose={onClose} initial={stay} className="ask-dialog">
+      <h2>{title}</h2>
+      {children}
+      <div className="dialog-actions">
+        <Button ref={stay} onClick={onClose}>
+          {t('common.cancel')}
+        </Button>
+        <Button
+          variant="danger"
+          disabled={disabled}
+          onClick={() => {
+            onClose()
+            onConfirm()
+          }}
+        >
+          {action}
+        </Button>
+      </div>
+    </Dialog>
+  )
+}
+
+// A labelled field: its name above it, and what is wrong with what was written under it.
+export function Field({ label, error, children, className }: { label: ReactNode; error?: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={cx('field', error && 'field-bad', className)}>
+      <span className="field-label">{label}</span>
+      {children}
+      {error && <span className="error field-error">{error}</span>}
+    </label>
+  )
+}
+
+// The frame of a screen other than home and a session: its title, a line on what it is for, what
+// there is to do with it on the right, and its content in one column. `wide` for tables and graphs.
+export function Page({ title, lead, actions, wide, className, children }: { title: ReactNode; lead?: ReactNode; actions?: ReactNode; wide?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <div className={cx('page', wide && 'page-wide', className)}>
+      <header className="page-head">
+        <div className="page-titles">
+          <h1>{title}</h1>
+          {lead && <p>{lead}</p>}
+        </div>
+        {actions && <div className="page-actions">{actions}</div>}
+      </header>
+      {children}
+    </div>
+  )
+}
+
 // The rest of an explanation, folded: a "자세히" button after the short text opens it under it.
 // Inline, so it fits in a hint paragraph or a check row's hint; the button says whether it is open.
 export function More({ children, className }: { children: ReactNode; className?: string }) {
@@ -472,7 +633,7 @@ export function SettingRow({ title, hint, more, children, className }: { title: 
 // A band of rows in a settings section, with a small heading when the section has several.
 export function SettingGroup({ title, children, className }: { title?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cx('setting-group', className)}>
+    <div className={className}>
       {title && <h3 className="setting-group-title">{title}</h3>}
       <div className="setting-band">{children}</div>
     </div>

@@ -24,8 +24,11 @@ import {
   geminiExtension,
   geminiLaunch,
   presetOf,
+  PROMPT_ENV,
+  PROMPT_MAX,
   QWEN_DEFAULTS_ENV,
   SWITCHBOARD_TOOLS,
+  firstPromptArgs,
   psQuote,
   shellWord,
   showOtherAgents,
@@ -373,6 +376,33 @@ describe('badges', () => {
     // A folder with one in it cannot close the string and run what follows.
     const line = fillTemplate('--all {server}', { command: 'C:\\x\u2019; calc; \u2019\\node.exe', args: [] }, 'f.json', 'win32')
     expect(line).toBe("--all 'C:\\x\u2019\u2019; calc; \u2019\u2019\\node.exe'")
+  })
+})
+
+describe('the first instruction on the line that starts a CLI', () => {
+  const claude = presetOf('claude') ?? CLAUDE
+
+  it('a real shell hands it over whole, and runs nothing in it', () => {
+    const said = 'fix "the login"\n$(touch /tmp/never) `id` $HOME \\ \' ; echo no -- --flag'
+    for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh']) {
+      const given = firstPromptArgs(claude, said, shell)!
+      expect(given.words).toBe(`-- "$${PROMPT_ENV}"`)
+      const out = execFileSync(shell, ['-c', `printf '%s' ${given.words.replace('-- ', '')}`], { env: { ...process.env, ...given.env }, encoding: 'utf8' })
+      expect(out, shell).toBe(said)
+    }
+  })
+
+  it('a single word is not read as one of the CLI\'s commands', () => {
+    expect(firstPromptArgs(claude, 'update', '/bin/zsh')!.env[PROMPT_ENV]).toBe('update ')
+    expect(firstPromptArgs(claude, 'update it', '/bin/zsh')!.env[PROMPT_ENV]).toBe('update it')
+  })
+
+  it('it is typed in later when the shell, the CLI or its length does not allow it', () => {
+    expect(firstPromptArgs(claude, 'fix it', 'powershell.exe')).toBeNull()
+    expect(firstPromptArgs(claude, 'fix it', '/usr/local/bin/nu')).toBeNull()
+    expect(firstPromptArgs({ promptArgs: undefined }, 'fix it', '/bin/zsh')).toBeNull()
+    expect(firstPromptArgs(claude, 'x'.repeat(PROMPT_MAX + 1), '/bin/zsh')).toBeNull()
+    expect(firstPromptArgs(claude, '  \n ', '/bin/zsh')).toBeNull()
   })
 })
 

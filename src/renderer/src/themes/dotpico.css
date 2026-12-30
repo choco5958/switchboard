@@ -2,7 +2,6 @@
    Palette: #000000 #1d2b53 #7e2553 #008751 #ab5236 #5f574f #c2c3c7 #fff1e8
             #ff004d #ffa300 #ffec27 #00e436 #29adff #83769c #ff77a8 #ffccaa */
 [data-theme='dotpico'] {
-  --task-0: #29adff; --task-1: #00e436; --task-2: #ffa300; --task-3: #ff77a8; --task-4: #ffec27; --task-5: #ffccaa;
   --bg: #000000;
   --panel: #1d2b53;
   --panel-2: #000000;
@@ -20,14 +19,14 @@
   --on-warn: #000000;
   --on-accent-soft: var(--text);
   --focus: var(--accent);
-  --mono: 'Galmuri11', 'Galmuri9', 'DungGeunMo', 'D2Coding', Menlo, monospace;
+  --mono: 'Galmuri11', 'Galmuri9', 'DungGeunMo', 'D2Coding', Menlo, var(--han), monospace;
   --sans: var(--mono);
   /* Square corners everywhere. */
   --r-sm: 0;
   --r-md: 0;
   --r-lg: 0;
   --r-pill: 0;
-  --bw-surface: 2px;
+  --surface-border: 2px solid #c2c3c7;
   --shadow-surface: 4px 4px 0 #000000;
   --sel-bar: inset 3px 0 0 #ff77a8;
   /* Buttons are raised grey keys that press down into their shadow. */
@@ -40,18 +39,13 @@
   --btn-primary-text: #000000;
 }
 
-[data-theme='dotpico'] .node {
-  border-width: 2px;
-  box-shadow: 4px 4px 0 #000000;
-}
-[data-theme='dotpico'] .card { border-color: #c2c3c7; }
 [data-theme='dotpico'] h1 { color: #ffec27; }
 [data-theme='dotpico'] h2 { color: #ffa300; }
-[data-theme='dotpico'] .tag { color: #ff77a8; }
 [data-theme='dotpico'] .btn { border-width: 2px; }
-[data-theme='dotpico'] .btn-danger { background: #ff004d; color: #fff1e8; border-color: #000000; }
-
+/* On the grey keys only the text colour is clear enough. */
+[data-theme='dotpico'] .btn:not(.btn-ghost) :is(kbd, .added, .removed) { color: inherit; }
+[data-theme='dotpico'] .btn-danger { background: #ff004d; color: #000000; border-color: #000000; }
+[data-theme='dotpico'] .node { border-width: 2px; box-shadow: 4px 4px 0 #000000; }
 /* Stages as blocky progress cells. */
 [data-theme='dotpico'] .stages li { border-top-width: 6px; }
 [data-theme='dotpico'] .meter-track { height: 8px; background: #5f574f; }
-[data-theme='dotpico'] .num-badge { box-shadow: 2px 2px 0 #000000; }

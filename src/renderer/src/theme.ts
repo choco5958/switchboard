@@ -9,8 +9,8 @@ import { tOr } from '../../shared/i18n'
 export type Theme = { id: string; label: string }
 
 export const THEMES: Theme[] = [
-  { id: 'a3', label: '기본 남색' },
-  { id: 'a3light', label: '기본 남색 (밝음)' },
+  { id: 'a3', label: '어둡게' },
+  { id: 'a3light', label: '밝게' },
   { id: 'a4', label: '모험 일지' },
   { id: 'crt', label: '인광 터미널' },
   { id: 'dotpico', label: '도트 픽셀' },
@@ -27,10 +27,32 @@ export const THEMES: Theme[] = [
 ]
 
 export const DEFAULT_THEME = 'a3'
+export const DEFAULT_LIGHT = 'a3light'
+// Nothing saved, or a theme that is gone: the default theme, in the light or the dark the system is in.
+export const SYSTEM = 'system'
 
-// A missing or unknown id (a theme that was removed, a bad setting) falls back to the default.
-export function themeOf(id: unknown): string {
-  return THEMES.some(theme => theme.id === id) ? (id as string) : DEFAULT_THEME
+const DARK_QUERY = '(prefers-color-scheme: dark)'
+const matches = () => (typeof matchMedia === 'function' ? matchMedia(DARK_QUERY) : null)
+
+export const systemDark = (): boolean => matches()?.matches ?? true
+
+export function watchSystemDark(changed: (dark: boolean) => void): () => void {
+  const query = matches()
+  if (!query) return () => undefined
+  const tell = () => changed(query.matches)
+  query.addEventListener('change', tell)
+  return () => query.removeEventListener('change', tell)
+}
+
+// What the settings hold: one theme, or following the system.
+export function themeChoice(saved: unknown): string {
+  return THEMES.some(theme => theme.id === saved) ? (saved as string) : SYSTEM
+}
+
+// The theme to draw for it.
+export function themeOf(saved: unknown, dark = systemDark()): string {
+  const choice = themeChoice(saved)
+  return choice === SYSTEM ? (dark ? DEFAULT_THEME : DEFAULT_LIGHT) : choice
 }
 
 // Feature area: UI language. A theme without a dictionary key yet shows its Korean label.
@@ -38,8 +60,23 @@ export function themeLabel(theme: Theme): string {
   return tOr(`theme.${theme.id}`, theme.label)
 }
 
-export function applyTheme(id: unknown): string {
-  const theme = themeOf(id)
+const LAST_KEY = 'switchboard:theme'
+
+// Shows a theme, and keeps its name for the next start, which draws before the settings are read.
+export function applyTheme(theme: string): void {
   document.documentElement.dataset.theme = theme
-  return theme
+  try {
+    localStorage.setItem(LAST_KEY, theme)
+  } catch {
+    // per-viewer convenience only
+  }
+}
+
+export function lastTheme(): string {
+  try {
+    const kept = localStorage.getItem(LAST_KEY)
+    return kept ? themeOf(kept) : themeOf(undefined)
+  } catch {
+    return themeOf(undefined)
+  }
 }

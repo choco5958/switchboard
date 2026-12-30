@@ -2,7 +2,6 @@
    Comment #6272a4 is lightened to #8c98bc for quiet text and red #ff5555 is Dracula's bright red #ff6e6e,
    so both reach 4.5:1. The terminal uses Dracula's own ANSI colours. */
 [data-theme='dracula'] {
-  --task-0: #bd93f9; --task-1: #50fa7b; --task-2: #ffb86c; --task-3: #ff79c6; --task-4: #8be9fd; --task-5: #f1fa8c;
   --bg: #282a36;
   --panel: #21222c;
   --panel-2: #2d2f3c;
@@ -26,8 +25,6 @@
   --term-12: #d6acff; --term-13: #ff92df; --term-14: #a4ffff; --term-15: #ffffff;
   --term-cursor: #f8f8f2;
   --term-selection: #44475a;
-  --tab-indicator: inset 0 -2px 0 var(--accent);
 }
 
-[data-theme='dracula'] h1,
-[data-theme='dracula'] .brand { color: var(--task-3); }
+[data-theme='dracula'] :is(h1, .side-brand) { color: var(--term-5); }

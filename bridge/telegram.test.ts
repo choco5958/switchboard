@@ -61,7 +61,7 @@ const sent = (method: string) => calls.filter(c => c.method === method)
 
 before(async () => {
   await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', resolve))
-  bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { telegramApi: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, appKey: 'a'.repeat(64) })
+  bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { telegramApi: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, appKey: 'a'.repeat(64), settleMs: 30 })
   await listen(bridge.server, socketPath)
   await call('POST', '/sessions', { id: 'tg-1', cwd: '/w/shop' })
 })
@@ -113,6 +113,26 @@ test('a token is checked, a chat pairs with the code, and only that person answe
   await until(() => sent('editMessageText').some(c => /답함: \(b\) 5회/.test(c.body.text)))
   const row = (await call('GET', '/state')).json.questions.find((one: { id: number }) => one.id === q.id)
   assert.deepEqual([row.status, row.choice], ['answered', 'b'])
+})
+
+test('a finished session says so with the start of its answer, and a reply is its next instruction', async () => {
+  await call('POST', '/sessions', { id: 'tg-done', cwd: '/w/shop' })
+  await call('POST', '/sessions/prompt', { sessionId: 'tg-done', text: '쿠폰 합계를 고쳐 줘' })
+  await call('POST', '/sessions/activity', { sessionId: 'tg-done', state: 'working', openTools: 0 })
+  await call('POST', '/sessions/activity', { sessionId: 'tg-done', state: 'idle', openTools: 0, said: '고쳤습니다. 키는 sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 입니다.', aborted: false })
+  await until(() => sent('sendMessage').some(c => c.body.text?.startsWith('끝남: 쿠폰 합계를 고쳐 줘')))
+  const told = sent('sendMessage').find(c => c.body.text?.startsWith('끝남: '))!
+  assert.match(told.body.text, /고쳤습니다/)
+  assert.ok(!told.body.text.includes('sk-ant-api03-abcdefghij'))
+  const id = (bridge.db.prepare("select message_id from telegram_done where session_id = 'tg-done'").get() as { message_id: number }).message_id
+  queued.push({ message: { message_id: 60, chat: { id: 42, type: 'private' }, from: { id: 42 }, text: '배송비에도 적용해 줘', reply_to_message: { message_id: id } } })
+  await until(() => sent('sendMessage').some(c => /다시 열리면 전합니다/.test(c.body.text)))
+  const next = bridge.db.prepare("select text, from_app from outbox where session_id = 'tg-done'").get() as { text: string; from_app: number }
+  assert.deepEqual({ ...next }, { text: '배송비에도 적용해 줘', from_app: 1 })
+  // Someone else's reply gives no instruction.
+  queued.push({ message: { message_id: 61, chat: { id: 42, type: 'private' }, from: { id: 99 }, text: '다 지워', reply_to_message: { message_id: id } } })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal((bridge.db.prepare("select count(*) n from outbox where session_id = 'tg-done'").get() as { n: number }).n, 1)
 })
 
 test('a reply answers with a memo; an answer from the app edits the message', async () => {
@@ -291,7 +311,7 @@ test('a new token never leaves two polling loops, even when the old one slept af
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
     sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, changed: () => undefined, log: () => undefined,
+    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
   })
   telegram.start()
   await new Promise(resolve => setTimeout(resolve, 10))
@@ -333,7 +353,7 @@ test('update numbers that start again lower are still confirmed, so no update is
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
     sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, changed: () => undefined, log: () => undefined,
+    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined, log: () => undefined,
   })
   telegram.start()
   push(900_000_000, 'first')
@@ -369,7 +389,7 @@ test('a poll whose connection went silent is given up, and the next one is heard
     setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
     lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
     sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
-    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, changed: () => undefined,
+    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, saveDone: () => undefined, doneOf: () => null, instruct: () => 'gone', changed: () => undefined,
     log: text => said.push(text),
   })
   telegram.start()

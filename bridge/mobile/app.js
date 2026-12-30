@@ -11,10 +11,12 @@ const STORE = 'switchboard-phone'
 const app = document.getElementById('app')
 
 let words = {}
+// How a line joins what it says; Chinese and Japanese have a comma of their own.
+const COMMA = { ja: '、', 'zh-CN': '，' }
 let pairing = null
 let offset = 0
 let view = null
-let tab = 'decisions'
+let tab = 'answer'
 let state = 'loading' // loading | unpaired | revoked | weak | offline | ready
 let noticeTimer = 0
 let armed = null
@@ -28,17 +30,19 @@ let waitingCount = null
 const picks = new Map()
 const memos = new Map()
 const denyNotes = new Map()
+// The fields for words of one's own that were opened, by the data-key of their text box.
+const openFields = new Set()
 const drafts = new Map()
 
 // Until the words arrive (the computer may be out of reach), the few the first screens need: the
 // English of src/shared/i18n/en.ts word for word (bridge/mobile.test.ts holds them to it).
 const FALLBACK = {
   notPaired: "This phone is not connected yet. In the Switchboard app on the computer, open Settings > Phone access, show a QR code and scan it with this phone's camera.",
-  homeNeedsHttps: 'A home screen app on iPhone connects only through the Tailscale HTTPS address. On the same Wi-Fi, open the QR link in Safari and use it there.',
+  homeNeedsHttps: 'A home screen app on iPhone connects only at the "Anywhere" address. On the same Wi-Fi, open the QR link in Safari and use it there.',
   revoked: 'This phone was disconnected. To connect again, show a new QR code in the app.',
   offline: 'Cannot reach the computer. Check that it is on and that the phone is on the same Wi-Fi (or Tailscale). If the computer-name address does not open, show the QR code again for the IP address.',
-  pairAgain: 'This phone was connected through an address without HTTPS, or before an update, so it cannot be used through this address. Show a new QR code for the Tailscale HTTPS address in the app and scan it.',
-  pairAgainMore: 'A phone connected through a Wi-Fi address or a Tailscale IP also cannot allow permission asks, write to sessions or add a memo.',
+  pairAgain: 'This phone was connected at another address, or before an update, so it cannot be used at this one. Show a new "Anywhere" QR code in the app and scan it.',
+  pairAgainMore: 'A phone connected through a Wi-Fi address or a Tailscale IP cannot allow permissions or write to sessions.',
   more: 'More',
   less: 'Less',
   deny: 'Deny',
@@ -47,7 +51,7 @@ const FALLBACK = {
   linkOff: 'Cannot reach the computer',
   linkWait: 'Checking the connection',
 }
-const TABS = ['decisions', 'approvals', 'tasks', 'sessions']
+const TABS = ['answer', 'sessions']
 const say = (key, vars = {}) => String(words[`mobile.page.${key}`] ?? FALLBACK[key] ?? '').replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ''))
 
 // Over the Tailscale HTTPS address the page cannot have been swapped on the way, and only then may
@@ -57,8 +61,7 @@ const strong = () => isSecureContext && location.protocol === 'https:'
 // The phone must also have been paired through that address: a key that went out in a link to
 // a plain HTTP address may have been read on the way, so the bridge refuses it all three (pairedStrong).
 const mayStrong = () => strong() && view?.pairedStrong !== false
-const strongWhy = () => say(strong() ? 'pairAgain' : 'needStrong')
-// The same reason as a block: "pair again" carries its longer why behind a small toggle, open or
+// Why not, as a block: "pair again" carries its longer why behind a small toggle, open or
 // closed for every place at once and kept across redraws. `where` keeps each toggle's focus key apart.
 let whyOpen = false
 function strongWhyBlock(className, where) {
@@ -242,7 +245,7 @@ async function refresh() {
         view = result.json
         state = 'ready'
         // Something new while the page is open: a buzz (where phones allow it) and the count in the title.
-        const count = view.questions.length + view.approvals.length
+        const count = waiting().length
         if (waitingCount !== null && count > waitingCount) navigator.vibrate?.(200)
         waitingCount = count
         document.title = count > 0 ? `(${count}) Switchboard` : 'Switchboard'
@@ -302,8 +305,7 @@ function tabKeys(event) {
   const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key]
   if (next === undefined) return
   event.preventDefault()
-  tab = TABS[(next + TABS.length) % TABS.length]
-  render()
+  pickTab(TABS[(next + TABS.length) % TABS.length])
   app.querySelector(`[data-key="tab:${tab}"]`)?.focus()
 }
 
@@ -321,9 +323,7 @@ function draw() {
     ]
   }
   // Counts once the view is in; until then a dash, not a zero that reads as "nothing waits".
-  const counts = view
-    ? { decisions: view.questions.length, approvals: view.approvals.length, tasks: view.tasks.filter(t => t.running).length, sessions: view.sessions.filter(s => s.live).length }
-    : { decisions: '-', approvals: '-', tasks: '-', sessions: '-' }
+  const counts = view ? { answer: waiting().length, sessions: view.sessions.filter(s => s.live).length } : { answer: '-', sessions: '-' }
   // The dot says in words too what its colour says.
   const link = say(state === 'ready' ? 'linkOn' : state === 'offline' ? 'linkOff' : 'linkWait')
   const top = el(
@@ -350,10 +350,11 @@ function draw() {
             'aria-controls': 'panel',
             tabIndex: tab === name ? 0 : -1,
             'data-key': `tab:${name}`,
-            onclick: () => ((tab = name), render()),
+            onclick: () => pickTab(name),
           },
           say(name),
-          el('span', { className: `count ${counts[name] && counts[name] !== '-' ? '' : 'zero'}` }, String(counts[name])),
+          // The number that lights is of what waits; how many sessions there are stays quiet.
+          el('span', { className: `count ${name === 'answer' && counts.answer > 0 ? 'lit' : ''}` }, String(counts[name])),
         ),
       ),
     ),
@@ -362,13 +363,13 @@ function draw() {
   if (state === 'offline') parts.push(el('div', { className: 'banner', role: 'status' }, say('offline')))
   const main = el('main', { id: 'panel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` })
   if (view) {
-    const body = { decisions: drawDecisions, approvals: drawApprovals, tasks: drawTasks, sessions: drawSessions }[tab]()
-    main.append(...body)
+    main.append(...(tab === 'answer' ? [askNotify(), limits(), ...drawAnswer()] : drawSessions()).filter(Boolean))
     main.append(
       el(
         'footer',
         {},
-        drawNotify(),
+        pushOn ? el('button', { type: 'button', className: 'more', 'data-key': 'notify', onclick: () => void notifyOff() }, say('notifyOff')) : null,
+        pushOn ? el('br') : null,
         say('refreshed', { time: new Date(view.now).toLocaleTimeString(view.lang, { hour: '2-digit', minute: '2-digit' }) }),
         homeHint() ? el('br') : null,
         homeHint() ? say('homeHint') : null,
@@ -417,9 +418,17 @@ function drawCode() {
 }
 const apple = () => /iPhone|iPad|iPod/.test(navigator.userAgent)
 
-function drawNotify() {
+// Notifications are what brings the person back here, so turning them on comes first while they
+// are off, or why they cannot be.
+function askNotify() {
+  if (pushOn) return null
   if (worker && 'PushManager' in window) {
-    return el('div', { className: 'notify' }, el('button', { className: 'btn', 'data-key': 'notify', onclick: () => void (pushOn ? notifyOff() : notifyOn()) }, say(pushOn ? 'notifyOff' : 'notifyOn')))
+    return el(
+      'div',
+      { className: 'notify' },
+      el('p', {}, say('notifyLead')),
+      el('button', { className: 'btn', 'data-key': 'notify', onclick: () => void notifyOn() }, say('notifyOn')),
+    )
   }
   if (isSecureContext && apple() && !standalone()) return el('p', { className: 'notify' }, say('notifyIos'))
   if (!isSecureContext) return el('p', { className: 'notify' }, say('notifyHttps'))
@@ -451,201 +460,240 @@ async function notifyOff() {
   }
 }
 
-function where(item) {
-  return el('div', { className: 'meta' }, el('span', { className: 'chip accent' }, item.project), item.task ? el('span', {}, item.task) : null)
+// What this phone cannot do at this address, said once above the cards that miss it.
+const limits = () => (mayStrong() || view.questions.length + view.approvals.length === 0 ? null : el('div', { className: 'limits' }, strongWhyBlock('small', 'answer')))
+
+// What waits for an answer now, the longest waiting first; a question put off is not in the count.
+const waiting = () => [...view.questions.filter(q => !q.held), ...view.approvals].sort((a, b) => a.createdAt - b.createdAt)
+
+// Which session it comes from, by the name the app calls it.
+const where = item => el('p', { className: 'from' }, el('b', {}, item.name), item.name === item.project ? null : el('span', {}, item.project))
+
+function drawAnswer() {
+  const held = view.questions.filter(q => q.held)
+  return [
+    ...waiting().map(one => ('options' in one ? drawQuestion(one) : drawApproval(one))),
+    ...(waiting().length === 0 ? empty('noAnswer') : []),
+    held.length > 0 ? el('h2', {}, say('held')) : null,
+    ...held.map(drawQuestion),
+  ]
 }
 
-function drawDecisions() {
-  if (view.questions.length === 0) return empty('noDecisions')
-  return view.questions.map(q => {
-    const picked = picks.get(q.id) ?? ''
-    const memo = memos.get(q.id) ?? ''
-    return el(
-      'section',
-      { className: 'card' },
-      where(q),
-      el('p', { className: 'title' }, q.question),
-      q.body ? el('p', { className: 'body' }, q.body) : null,
-      q.recommend ? el('p', { className: 'small' }, say('recommend', { key: q.recommend })) : null,
-      q.reason ? el('p', { className: 'small' }, say('reason', { reason: q.reason })) : null,
-      q.options.length > 0
-        ? el(
-            'div',
-            { className: 'options' },
-            q.options.map(o =>
-              el(
-                'button',
-                {
-                  className: `option ${o.key === q.recommend ? 'rec' : ''} ${o.key === picked ? 'picked' : ''}`,
-                  'aria-pressed': String(o.key === picked),
-                  'data-key': `option:${q.id}:${o.key}`,
-                  onclick: () => (picks.set(q.id, o.key === picked ? '' : o.key), render()),
-                },
-                el('span', { className: 'key' }, o.key),
-                el('span', {}, o.label),
-              ),
+// A box for words of one's own: a small button until it is wanted, so the answers stay in sight.
+function drawField(key, label, add, value, onText, open = false) {
+  if (!open && !value && !openFields.has(key)) {
+    const show = () => {
+      openFields.add(key)
+      render()
+      app.querySelector(`[data-key="${key}"]`)?.focus()
+    }
+    return el('button', { type: 'button', className: 'more', 'data-key': `add:${key}`, onclick: show }, say(add))
+  }
+  return [
+    el('label', { className: 'field', htmlFor: key }, say(label)),
+    el('textarea', { id: key, 'data-key': key, value, maxLength: TEXT_MAX, oninput: e => onText(e.target.value), onblur: () => renderLater && setTimeout(render) }),
+  ]
+}
+
+function drawQuestion(q) {
+  const picked = picks.get(q.id) ?? ''
+  const memo = memos.get(q.id) ?? ''
+  return el(
+    'section',
+    { className: 'card' },
+    where(q),
+    el('p', { className: 'title' }, q.question),
+    q.body ? el('p', { className: 'body' }, q.body) : null,
+    q.reason ? el('p', { className: 'small' }, say('reason', { reason: q.reason })) : null,
+    q.options.length > 0
+      ? el(
+          'div',
+          { className: 'options' },
+          q.options.map(o =>
+            el(
+              'button',
+              {
+                className: `option ${o.key === q.recommend ? 'rec' : ''} ${o.key === picked ? 'picked' : ''}`,
+                'aria-pressed': String(o.key === picked),
+                'data-key': `option:${q.id}:${o.key}`,
+                onclick: () => (picks.set(q.id, o.key === picked ? '' : o.key), render()),
+              },
+              el('span', { className: 'key' }, o.key),
+              el('span', { className: 'grow' }, o.label),
+              o.key === q.recommend ? el('span', { className: 'rec-tag' }, say('recommend')) : null,
             ),
-          )
-        : null,
-      // A memo goes into the session's prompt, as a message would: the same address only.
-      mayStrong()
-        ? [
-            el('label', { className: 'field', htmlFor: `memo-${q.id}` }, say('memo')),
-            el('textarea', { id: `memo-${q.id}`, 'data-key': `memo:${q.id}`, value: memo, maxLength: TEXT_MAX, oninput: e => memos.set(q.id, e.target.value), onblur: () => renderLater && setTimeout(render) }),
-          ]
-        : strongWhyBlock('small', `memo:${q.id}`),
-      el(
-        'div',
-        { className: 'actions' },
-        el(
-          'button',
-          {
-            className: 'btn primary',
-            'data-key': `send:${q.id}`,
-            disabled: sending.has(`send:${q.id}`),
-            onclick: () => {
-              const choice = picks.get(q.id) ?? ''
-              const text = mayStrong() ? (memos.get(q.id) ?? '').trim() : ''
-              if (!choice && !text) return flash(say('needChoice'), true)
-              const sent = () => (picks.delete(q.id), memos.delete(q.id))
-              void act('POST', `/questions/${q.id}/answer`, { choice, memo: text }, say('answered'), { key: `send:${q.id}`, sent })
-            },
-          },
-          say('send'),
-        ),
-        q.held ? el('span', { className: 'chip warn' }, say('held')) : el('button', { className: 'btn', 'data-key': `hold:${q.id}`, onclick: () => void act('POST', `/questions/${q.id}/hold`, {}) }, say('hold')),
-      ),
-    )
-  })
-}
-
-function drawApprovals() {
-  if (view.approvals.length === 0) return empty('noApprovals')
-  return view.approvals.map(a => {
-    // Allowing runs the command: the first tap only arms the button for five seconds. A command
-    // with characters that hide or reorder text (shown by the bridge as [U+...]) is allowed
-    // in the app or the terminal only.
-    const allow = a.hidden
-      ? null
-      : el(
-          'button',
-          {
-            className: `btn ${armed === a.id ? 'armed' : 'allow'}`,
-            'data-key': `allow:${a.id}`,
-            onclick: () => {
-              if (!mayStrong()) return flash(strongWhy(), true)
-              if (armed !== a.id) {
-                armed = a.id
-                clearTimeout(armTimer)
-                armTimer = setTimeout(() => ((armed = null), render(true)), 5000)
-                return render()
-              }
-              armed = null
-              void act('POST', `/approvals/${a.id}/answer`, { decision: 'allow' })
-            },
-          },
-          armed === a.id ? say('allowAgain') : say('allow'),
+          ),
         )
-    return el(
-      'section',
-      { className: 'card' },
-      el('div', { className: 'meta' }, el('span', { className: 'chip accent' }, a.project), el('span', { className: 'chip' }, a.tool)),
-      el('pre', {}, a.summary),
-      a.hidden ? el('p', { className: 'small warn' }, say('hiddenChars')) : null,
-      a.reason ? el('p', { className: 'small' }, say('reason', { reason: a.reason })) : null,
-      a.cwd ? el('p', { className: 'small' }, a.cwd) : null,
-      // A reason goes to the session with the deny, as a memo does: the same address only.
-      mayStrong()
-        ? [
-            el('label', { className: 'field', htmlFor: `deny-${a.id}` }, say('denyNote')),
-            el('textarea', { id: `deny-${a.id}`, 'data-key': `denyNote:${a.id}`, value: denyNotes.get(a.id) ?? '', maxLength: TEXT_MAX, oninput: e => denyNotes.set(a.id, e.target.value), onblur: () => renderLater && setTimeout(render) }),
-          ]
-        : null,
-      el(
-        'div',
-        { className: 'actions' },
-        allow,
-        el(
-          'button',
-          {
-            className: 'btn deny',
-            'data-key': `deny:${a.id}`,
-            disabled: sending.has(`deny:${a.id}`),
-            onclick: () => {
-              const note = mayStrong() ? (denyNotes.get(a.id) ?? '').trim() : ''
-              const sent = () => denyNotes.delete(a.id)
-              void act('POST', `/approvals/${a.id}/answer`, note ? { decision: 'deny', note } : { decision: 'deny' }, undefined, { key: `deny:${a.id}`, sent })
-            },
-          },
-          say('deny'),
-        ),
-      ),
-      el('div', { className: 'actions' }, el('button', { className: 'btn', 'data-key': `terminal:${a.id}`, onclick: () => void act('POST', `/approvals/${a.id}/answer`, { decision: 'terminal' }) }, say('terminal'))),
-      mayStrong() ? el('p', { className: 'small' }, say('terminalHint')) : strong() ? strongWhyBlock('small', `approval:${a.id}`) : el('p', { className: 'small' }, say('allowNeedsStrong')),
-    )
-  })
-}
-
-function drawTasks() {
-  if (view.tasks.length === 0) return empty('noTasks')
-  return view.tasks.map(t =>
+      : null,
+    // A memo goes into the session's prompt, as a message would: the same address only.
+    mayStrong() ? drawField(`memo:${q.id}`, 'memo', 'addMemo', memo, text => memos.set(q.id, text), q.options.length === 0) : null,
     el(
-      'section',
-      { className: 'card' },
+      'div',
+      { className: 'actions' },
       el(
-        'div',
-        { className: 'meta' },
-        el('span', { className: 'chip accent' }, t.project),
-        el('span', { className: `chip ${t.running ? 'good' : ''}` }, t.status),
-        el('span', { className: 'chip' }, t.stage),
-        el('span', { className: `dot ${t.live ? 'on' : ''}`, role: 'img', 'aria-label': say(t.live ? 'live' : 'notLive'), title: say(t.live ? 'live' : 'notLive') }),
+        'button',
+        {
+          className: 'btn primary',
+          'data-key': `send:${q.id}`,
+          disabled: sending.has(`send:${q.id}`),
+          onclick: () => {
+            const choice = picks.get(q.id) ?? ''
+            const text = mayStrong() ? (memos.get(q.id) ?? '').trim() : ''
+            if (!choice && !text) return flash(say('needChoice'), true)
+            const sent = () => (picks.delete(q.id), memos.delete(q.id))
+            void act('POST', `/questions/${q.id}/answer`, { choice, memo: text }, say('answered'), { key: `send:${q.id}`, sent })
+          },
+        },
+        say('send'),
       ),
-      el('p', { className: 'title' }, t.title),
-      t.now ? el('p', { className: 'small' }, t.now) : null,
+      q.held ? null : el('button', { className: 'btn', 'data-key': `hold:${q.id}`, onclick: () => void act('POST', `/questions/${q.id}/hold`, {}) }, say('hold')),
     ),
   )
 }
 
+function drawApproval(a) {
+  // Allowing runs the command: the first tap only arms the button for five seconds. A command
+  // with characters that hide or reorder text (shown by the bridge as [U+...]) is allowed
+  // in the app or the terminal only.
+  const allow = a.hidden || !mayStrong()
+    ? null
+    : el(
+        'button',
+        {
+          className: `btn ${armed === a.id ? 'armed' : 'allow'}`,
+          'data-key': `allow:${a.id}`,
+          onclick: () => {
+            if (armed !== a.id) {
+              armed = a.id
+              clearTimeout(armTimer)
+              armTimer = setTimeout(() => ((armed = null), render(true)), 5000)
+              return render()
+            }
+            armed = null
+            void act('POST', `/approvals/${a.id}/answer`, { decision: 'allow' })
+          },
+        },
+        armed === a.id ? say('allowAgain') : say('allow'),
+      )
+  return el(
+    'section',
+    { className: 'card' },
+    where(a),
+    el('p', { className: 'title' }, a.ask),
+    el('pre', {}, a.summary),
+    a.hidden ? el('p', { className: 'small warn' }, say('hiddenChars')) : null,
+    a.reason ? el('p', { className: 'small' }, say('reason', { reason: a.reason })) : null,
+    a.cwd ? el('p', { className: 'small' }, a.cwd) : null,
+    // A reason goes to the session with the deny, as a memo does: the same address only.
+    mayStrong()
+      ? drawField(`denyNote:${a.id}`, 'denyNote', 'addDenyNote', denyNotes.get(a.id) ?? '', text => denyNotes.set(a.id, text))
+      : null,
+    el(
+      'div',
+      { className: 'actions' },
+      allow,
+      el(
+        'button',
+        {
+          className: 'btn deny',
+          'data-key': `deny:${a.id}`,
+          disabled: sending.has(`deny:${a.id}`),
+          onclick: () => {
+            const note = mayStrong() ? (denyNotes.get(a.id) ?? '').trim() : ''
+            const sent = () => denyNotes.delete(a.id)
+            void act('POST', `/approvals/${a.id}/answer`, note ? { decision: 'deny', note } : { decision: 'deny' }, undefined, { key: `deny:${a.id}`, sent })
+          },
+        },
+        say('deny'),
+      ),
+    ),
+    el('div', {}, el('button', { type: 'button', className: 'more', 'data-key': `terminal:${a.id}`, onclick: () => void act('POST', `/approvals/${a.id}/answer`, { decision: 'terminal' }) }, say('terminal'))),
+  )
+}
+
+// The sessions, what needs the person first. The order is made when the tab opens and kept while it
+// is read, so a row does not move from under the finger; one that is new comes on top.
+const ORDER = ['ask', 'stopped', 'done', 'working', 'idle', 'ended']
+let order = []
+function inOrder() {
+  if (order.length === 0) order = [...view.sessions].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state)).map(s => s.id)
+  order = [...view.sessions.filter(s => !order.includes(s.id)).map(s => s.id), ...order]
+  return order.map(id => view.sessions.find(s => s.id === id)).filter(Boolean)
+}
+
+function pickTab(name) {
+  if (name !== tab) order = []
+  tab = name
+  render()
+}
+
+// An answer as it reads best on a phone: its code in boxes of its own, the rest as plain lines.
+const readable = text =>
+  text.split(/^```[^\n]*$/m).map((part, i) => (part.trim() === '' ? null : i % 2 === 1 ? el('pre', {}, part.replace(/^\n|\n$/g, '')) : el('p', { className: 'body' }, part.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+ /gm, '').trim())))
+
 function drawSessions() {
   if (view.sessions.length === 0) return empty('noSessions')
-  const rows = view.sessions.map(s => {
+  const rows = inOrder().map(s => {
+    const open = target === s.id
+    // The first line of what it said stands for the answer until the row is opened.
+    const first = s.said.split('\n').find(l => l.trim())?.replace(/[*#`]/g, '').trim().replace(/[.。]$/, '')
+    // How it is and where, then in a line of its own (often a whole sentence) why, or what it does.
+    const line = [s.word, s.name === s.project ? '' : s.project].filter(Boolean)
+    const about = open ? '' : s.note || (s.state === 'done' ? first : '')
     const row = el(
       'button',
-      { className: 'row', 'aria-expanded': String(target === s.id), 'data-key': `session:${s.id}`, onclick: () => ((target = target === s.id ? '' : s.id), render()) },
-      // The chip at the end says it in words.
-      el('span', { className: `dot ${s.live ? 'on' : ''}`, 'aria-hidden': 'true' }),
-      el('span', { className: 'grow' }, el('div', { className: 'name' }, s.label), el('div', { className: 'small' }, s.cwd)),
-      el('span', { className: 'chip' }, s.live ? say('live') : say('notLive')),
-    )
-    if (target !== s.id) return [row]
-    if (!mayStrong()) return [row, el('div', { className: 'composer' }, strongWhyBlock('small', `session:${s.id}`))]
-    const composer = el(
-      'div',
-      { className: 'composer' },
-      el('label', { className: 'field', htmlFor: `message-${s.id}` }, say('message')),
-      el('textarea', { id: `message-${s.id}`, 'data-key': `message:${s.id}`, value: drafts.get(s.id) ?? '', maxLength: TEXT_MAX, oninput: e => drafts.set(s.id, e.target.value), onblur: () => renderLater && setTimeout(render) }),
+      { className: 'row', 'aria-expanded': String(open), 'aria-controls': open ? `open-${s.id}` : undefined, 'data-key': `session:${s.id}`, onclick: () => ((target = open ? '' : s.id), render()) },
+      el('span', { className: 'dot', 'data-state': s.state, 'aria-hidden': 'true' }),
       el(
-        'div',
-        { className: 'actions' },
-        el(
-          'button',
-          {
-            className: 'btn primary',
-            'data-key': `post:${s.id}`,
-            disabled: sending.has(`post:${s.id}`),
-            onclick: () => {
-              const text = (drafts.get(s.id) ?? '').trim()
-              if (!text) return
-              void act('POST', '/outbox', { sessionId: s.id, text }, say('messageSent'), { key: `post:${s.id}`, sent: () => drafts.delete(s.id) })
-            },
-          },
-          say('send'),
-        ),
+        'span',
+        { className: 'grow' },
+        el('span', { className: 'name' }, s.name),
+        line.length > 0 ? el('span', { className: `under ${s.state}` }, line.join(COMMA[words.lang] ?? ', ')) : null,
+        about ? el('span', { className: 'under' }, about) : null,
       ),
     )
-    return [row, composer]
+    if (!open) return [row]
+    const card = waiting().some(one => one.sessionId === s.id)
+    return [
+      row,
+      el(
+        'div',
+        { className: 'composer', id: `open-${s.id}` },
+        s.note ? el('p', { className: 'small' }, s.note) : null,
+        s.said ? el('div', { className: 'said' }, readable(s.said)) : null,
+        card ? el('button', { className: 'btn primary', 'data-key': `go:${s.id}`, onclick: () => (pickTab('answer'), scrollTo(0, 0)) }, say('goAnswer')) : drawComposer(s),
+      ),
+    ]
   })
   return [el('section', { className: 'card list' }, rows.flat())]
+}
+
+function drawComposer(s) {
+  if (!mayStrong()) return strongWhyBlock('small', `session:${s.id}`)
+  return el(
+    'div',
+    {},
+    el('label', { className: 'field', htmlFor: `message-${s.id}` }, say(s.live ? 'message' : 'messageLater')),
+    el('textarea', { id: `message-${s.id}`, 'data-key': `message:${s.id}`, value: drafts.get(s.id) ?? '', maxLength: TEXT_MAX, oninput: e => drafts.set(s.id, e.target.value), onblur: () => renderLater && setTimeout(render) }),
+    el(
+      'div',
+      { className: 'actions' },
+      el(
+        'button',
+        {
+          className: 'btn primary',
+          'data-key': `post:${s.id}`,
+          disabled: sending.has(`post:${s.id}`),
+          onclick: () => {
+            const text = (drafts.get(s.id) ?? '').trim()
+            if (!text) return
+            void act('POST', '/outbox', { sessionId: s.id, text }, say('messageSent'), { key: `post:${s.id}`, sent: () => drafts.delete(s.id) })
+          },
+        },
+        say('send'),
+      ),
+    ),
+  )
 }
 
 // --- start ---
@@ -653,15 +701,16 @@ function drawSessions() {
 // A new QR code opened over this page only changes the fragment: start again with its pair.
 addEventListener('hashchange', () => {
   if (location.hash.includes('pair=')) return location.reload()
-  openTab(new URLSearchParams(location.hash.slice(1)).get('tab'))
+  openFrom(new URLSearchParams(location.hash.slice(1)))
 })
 
-// A tapped notification names the tab to show.
-function openTab(name) {
+// A tapped notification names the tab to show, and of a session that is done which one (tag 's<id>').
+function openFrom(link) {
+  const name = link.get('tab')
   if (!TABS.includes(name)) return
-  tab = name
+  if (name === 'sessions' && link.get('tag')?.startsWith('s')) target = link.get('tag').slice(1)
   history.replaceState(null, '', location.pathname)
-  render()
+  pickTab(name)
 }
 
 // The live stream's link carries a sealed time, used once: each (re)connection makes a new one.
@@ -696,7 +745,7 @@ async function tryPair(pair) {
 async function start() {
   await loadWords()
   const { kept, candidate } = readPairing()
-  openTab(new URLSearchParams(location.hash.slice(1)).get('tab'))
+  openFrom(new URLSearchParams(location.hash.slice(1)))
   if (candidate && ((await tryPair(candidate)) || (!kept && state === 'offline'))) keep(candidate)
   else if (kept) await tryPair(kept)
   if (!pairing) {
@@ -707,7 +756,7 @@ async function start() {
     try {
       worker = await navigator.serviceWorker.register('sw.js')
       pushOn = Boolean(await worker.pushManager?.getSubscription())
-      navigator.serviceWorker.addEventListener('message', event => openTab(event.data?.tab))
+      navigator.serviceWorker.addEventListener('message', event => openFrom(new URLSearchParams(event.data ?? {})))
     } catch {
       worker = null
     }

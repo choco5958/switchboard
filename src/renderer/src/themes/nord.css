@@ -3,7 +3,6 @@
    Aurora red #bf616a and orange #d08770 and the comment grey nord3 are lightened (bad #d9a1a6, quiet #a9b2c3)
    to reach 4.5:1 on nord1; badge text is #242933, the darker Polar Night of the Nord site. */
 [data-theme='nord'] {
-  --task-0: #88c0d0; --task-1: #a3be8c; --task-2: #ebcb8b; --task-3: #b48ead; --task-4: #d08770; --task-5: #81a1c1;
   --bg: #2e3440;
   --panel: #3b4252;
   --panel-2: #353b49;
@@ -27,5 +26,4 @@
   --term-12: #81a1c1; --term-13: #b48ead; --term-14: #8fbcbb; --term-15: #eceff4;
   --term-cursor: #d8dee9;
   --term-selection: #434c5e;
-  --tab-indicator: inset 0 -2px 0 var(--accent);
 }

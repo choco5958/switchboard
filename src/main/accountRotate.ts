@@ -92,6 +92,8 @@ export function startRotation(deps: RotateDeps): { check: () => Promise<void>; s
       const reply = await deps.call('GET', '/state').catch(() => null)
       const fresh = ((reply?.json.sessions ?? []) as Session[]).find(s => s.terminal === opened.key)
       if (fresh) {
+        // What the bridge kept for the limit's reset would only say the same again.
+        if (session) await deps.call('POST', '/sessions/resume', { sessionId: session.id, on: false }).catch(() => undefined)
         await deps.call('POST', '/outbox', { sessionId: fresh.id, text: t('accounts.continuePrompt'), kind: '메시지', taskTitle: '' }).catch(() => undefined)
         return
       }

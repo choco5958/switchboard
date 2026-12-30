@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AccountInfo, BridgeState, CcrSlot, SessionUsage } from '../../shared/types'
 import { OPEN_CLAUDE_SLOT, refreshDaysLeft } from '../../shared/ccr'
-import { flipTheme, isLight, resetText } from './taskInfo'
-import { DEFAULT_THEME, themeOf } from './theme'
+import { resetText } from './taskInfo'
 import { agentLabel, isClaude } from '../../shared/agents'
 import { LOCALE_TAG, getLang, t } from '../../shared/i18n'
-import { saveSetting } from './settings'
-import { Badge, Chip, IconButton } from './ui'
+import { Badge, Chip, IconButton, cx } from './ui'
 import { UpdateChip } from './flows'
 
 // The usage meters: Claude Code's from the mod; the other agents' from their MCP server (Codex's
@@ -111,11 +109,11 @@ function MiniMeter({ label, percent }: { label: string; percent: number | undefi
   // An unmeasured slot is dimmed so it cannot be read as 0%.
   return (
     <span className={`ccr-meter ${percent === undefined ? 'unmeasured' : ''}`}>
-      <span className="ccr-label">{label}</span>
+      <span>{label}</span>
       <span className="meter-track">
         {percent !== undefined && <span className={`meter-fill ${level}`} style={{ width: `${Math.min(100, percent)}%` }} />}
       </span>
-      <span className="ccr-pct">{percent === undefined ? '-' : `${Math.round(percent)}%`}</span>
+      <span>{percent === undefined ? '-' : `${Math.round(percent)}%`}</span>
     </span>
   )
 }
@@ -125,17 +123,17 @@ function TokenBadge({ slot }: { slot: CcrSlot }) {
   if (token.kind === 'none') return null
   if (token.kind === 'year')
     return (
-      <Badge mono tone="good" className="ccr-token">
+      <Badge mono tone="good">
         {t('top.ccrToken')}
       </Badge>
     )
   if (token.kind === 'expired')
     return (
-      <Badge mono tone="bad" className="ccr-token">
+      <Badge mono tone="bad">
         {t('top.ccrExpired')}
       </Badge>
     )
-  return <Badge mono tone={token.warn ? 'bad' : 'neutral'} className="ccr-token">{`D-${token.days}`}</Badge>
+  return <Badge mono tone={token.warn ? 'bad' : 'neutral'}>{`D-${token.days}`}</Badge>
 }
 
 function CcrSlots({ ccr, sessions, onMeasure, measuring }: { ccr: NonNullable<AccountInfo['ccr']>; sessions: BridgeState['sessions']; onMeasure: () => void; measuring: boolean }) {
@@ -157,7 +155,6 @@ function CcrSlots({ ccr, sessions, onMeasure, measuring }: { ccr: NonNullable<Ac
             <IconButton
               icon="play"
               size="sm"
-              className="ccr-run"
               disabled={!runnable}
               label={t('top.ccrRun')}
               title={runnable ? t('top.ccrRun') : !signedIn(slot) ? t('top.ccrRunOff') : t('top.ccrRunSpent')}
@@ -185,25 +182,8 @@ function Meter({ label, percent, reset = '' }: { label: string; percent: number 
 }
 
 // The bottom of the sidebar: how much of the Claude limits is used (the account panel opens
-// above it with the account, ccr slots, context, cost and the report button), the link to the
-// bridge with the live toggle, a ready update, and the light and dark switch.
-export function StatusFooter({
-  state,
-  connected,
-  live = true,
-  onToggleLive,
-  onReport,
-  onOpenUpdate,
-  onSettings,
-}: {
-  state: BridgeState
-  connected: boolean
-  live?: boolean
-  onToggleLive: () => void
-  onReport: () => void
-  onOpenUpdate: () => void
-  onSettings: () => void
-}) {
+// above it with the account, ccr slots, context, cost and the report button), and a ready update.
+export function StatusFooter({ state, onReport, onOpenUpdate }: { state: BridgeState; onReport: () => void; onOpenUpdate: () => void }) {
   const [account, setAccount] = useState<AccountInfo | null>(null)
   const [measuring, setMeasuring] = useState(false)
   const [panel, setPanel] = useState(false)
@@ -244,20 +224,15 @@ export function StatusFooter({
   const week = usage.rateLimits?.find(r => r.kind === 'seven_day')
   const cost = usage.cost?.totalUsd
   const others = agentUsages(state)
-  const theme = themeOf(state.settings.theme)
-  const light = isLight(theme)
-  const flip = async () => {
-    const next = flipTheme(theme, typeof state.settings.darkTheme === 'string' ? state.settings.darkTheme : undefined, DEFAULT_THEME)
-    if (!light) await saveSetting('darkTheme', next.lastDark)
-    await saveSetting('theme', next.theme)
-  }
   const pct = (n: number | undefined) => (n === undefined ? '-' : `${Math.round(n)}%`)
   const summary =
     five || week
       ? t('foot.usage', { five: pct(five?.percentUsed), week: pct(week?.percentUsed) })
       : ccr
         ? t('foot.ccr', { n: ccr.slots.length })
-        : (account?.plan ?? t('foot.account'))
+        : account?.plan
+          ? t('foot.plan', { plan: account.plan.replace(/^Claude /, '') })
+          : t('foot.account')
 
   return (
     <div className="status-footer" ref={box}>
@@ -298,23 +273,16 @@ export function StatusFooter({
           </Chip>
         </div>
       )}
-      <button type="button" className="foot-usage" aria-expanded={panel} title={[five && resetText(five.resetsAt), week && resetText(week.resetsAt)].filter(Boolean).join('\n') || undefined} onClick={() => setPanel(open => !open)}>
+      <button
+        type="button"
+        className={cx('foot-usage', Math.max(five?.percentUsed ?? 0, week?.percentUsed ?? 0) >= 90 && 'near')}
+        aria-expanded={panel}
+        title={[five && resetText(five.resetsAt), week && resetText(week.resetsAt)].filter(Boolean).join('\n') || undefined}
+        onClick={() => setPanel(open => !open)}
+      >
         {summary}
       </button>
-      <div className="foot-line">
-        <button
-          type="button"
-          className={`foot-live ${!connected ? 'bad' : live ? 'good' : 'warn'}`}
-          title={!connected ? t('top.disconnectedTitle') : live ? t('top.liveOnTitle') : t('top.liveOffTitle')}
-          onClick={connected ? onToggleLive : undefined}
-        >
-          {!connected ? t('top.disconnected') : live ? t('top.live') : t('top.paused')}
-        </button>
-        <UpdateChip onOpen={onOpenUpdate} />
-        <span className="spacer" />
-        <IconButton icon={light ? 'moon' : 'sun'} size="sm" label={light ? t('top.toDark') : t('top.toLight')} onClick={() => void flip()} />
-        <IconButton icon="settings" size="sm" label={t('rail.settings')} onClick={onSettings} />
-      </div>
+      <UpdateChip onOpen={onOpenUpdate} />
     </div>
   )
 }

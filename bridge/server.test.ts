@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), 'claude-ide-'))
 const socketPath = join(dir, 'bridge.sock')
 // The app's key: the person-only routes (appOnly) answer only it.
 const APP_KEY = 'a'.repeat(64)
-const bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { appKey: APP_KEY })
+const bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { appKey: APP_KEY, settleMs: 40 })
 
 function call(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
@@ -171,6 +171,83 @@ test('a session reports what its turn is doing', async () => {
   assert.equal(typeof json.activity.s1.at, 'number')
   await call('POST', '/sessions/activity', { sessionId: 's1', state: 'idle', openTools: 0 })
   assert.equal((await call('GET', '/state')).json.activity.s1.state, 'idle')
+})
+
+test('activity says when the turn started, when it ended, and what the terminal waits for', async () => {
+  const activity = async () => (await call('GET', '/state')).json.activity['act-1']
+  await call('POST', '/sessions', { id: 'act-1', cwd: '/work/act' })
+  // Idle from the start: no turn has ended.
+  await call('POST', '/sessions/activity', { sessionId: 'act-1', state: 'idle', openTools: 0 })
+  assert.equal((await activity()).since, 0)
+  await call('POST', '/sessions/activity', { sessionId: 'act-1', state: 'working', openTools: 0 })
+  const started = (await activity()).since
+  assert.ok(started > 0)
+  // The turn goes on: a tool, and Claude Code's own permission prompt in the terminal.
+  await call('POST', '/sessions/activity', { sessionId: 'act-1', state: 'working', openTools: 1, waiting: 'permission' })
+  assert.equal((await activity()).since, started)
+  assert.equal((await activity()).waiting, 'permission')
+  await call('POST', '/sessions/activity', { sessionId: 'act-1', state: 'working', openTools: 1, waiting: 'anything' })
+  assert.equal((await activity()).waiting, undefined)
+  await call('POST', '/sessions/activity', { sessionId: 'act-1', state: 'idle', openTools: 0, waiting: 'permission' })
+  assert.ok((await activity()).since >= started)
+  assert.equal((await activity()).waiting, undefined)
+})
+
+test('a session is named by the person, by its CLI, or by its first instruction', async () => {
+  const named = async (id = 'name-1') => {
+    const s = (await call('GET', '/state')).json.sessions.find((one: { id: string }) => one.id === id)
+    return [s.name, s.topic, s.asked]
+  }
+  await call('POST', '/sessions', { id: 'name-1', cwd: '/work/names', terminal: 'k1' })
+  await call('POST', '/sessions/prompt', { sessionId: 'name-1', text: '안녕' })
+  assert.deepEqual(await named(), ['', '', '안녕'])
+  // Too short to tell sessions apart: the next one names it, and later ones do not.
+  await call('POST', '/sessions/prompt', { sessionId: 'name-1', text: '로그인 버튼을 고쳐 주세요\n자세한 내용' })
+  await call('POST', '/sessions/prompt', { sessionId: 'name-1', text: '그리고 결제 화면도 다시 만들어 주세요' })
+  assert.deepEqual(await named(), ['', '', '로그인 버튼을 고쳐 주세요'])
+  await call('POST', '/sessions/topic', { terminal: 'k1', topic: '로그인 버튼 고치기' })
+  // A resumed conversation has its name before its session registers.
+  await call('POST', '/sessions/topic', { terminal: 'k3', topic: '이어 하던 일' })
+  await call('POST', '/sessions', { id: 'name-3', cwd: '/work/names', terminal: 'k3' })
+  assert.deepEqual(await named('name-3'), ['', '이어 하던 일', ''])
+  await call('POST', '/sessions/name', { sessionId: 'name-1', name: '  내 이름\n ' })
+  assert.deepEqual(await named(), ['내 이름', '로그인 버튼 고치기', '로그인 버튼을 고쳐 주세요'])
+  await call('POST', '/sessions/name', { sessionId: 'name-1', name: '' })
+  assert.deepEqual((await named())[0], '')
+  assert.equal((await call('POST', '/sessions/name', { sessionId: 'nobody', name: 'x' })).status, 404)
+  assert.equal((await call('POST', '/sessions/prompt', { text: 'x' })).status, 400)
+  // What the app typed in for another session is no instruction of the person's.
+  await call('POST', '/sessions', { id: 'name-2', cwd: '/work/names', agent: 'codex', terminal: 'k2' })
+  await call('POST', '/messages', { sessionId: 'name-1', to: ['name-2'], text: '다른 세션의 부탁' })
+  await call('POST', '/deliveries/take', { sessionId: 'name-2' })
+  await call('POST', '/sessions/prompt', { sessionId: 'name-2', text: '[다른 세션] 다른 세션의 부탁' })
+  assert.deepEqual(await named('name-2'), ['', '', ''])
+})
+
+test('the code changed in a session’s folder since its first instruction', async () => {
+  const repo = join(dir, 'session-repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo })
+  git('init', '-q')
+  writeFileSync(join(repo, 'a.txt'), 'one\n')
+  git('add', 'a.txt')
+  git('commit', '-qm', 'one')
+  const id = 'chg/3 x'
+  const at = `/sessions/changes?session=${encodeURIComponent(id)}`
+  await call('POST', '/sessions', { id, cwd: repo })
+  assert.equal((await call('GET', at)).status, 404)
+  // Changed before the first instruction: not the session's.
+  writeFileSync(join(repo, 'before.txt'), 'mine\n')
+  await call('POST', '/sessions/prompt', { sessionId: id, text: '두 줄로 바꿔 주세요' })
+  assert.deepEqual((await call('GET', at)).json.files, [])
+  assert.equal((await call('GET', '/state')).json.sessions.find((s: { id: string }) => s.id === id).tracked, 1)
+  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n')
+  const { json } = await call('GET', at)
+  assert.deepEqual(json.files.map((f: { path: string; added: number; removed: number }) => [f.path, f.added, f.removed]), [['a.txt', 1, 0]])
+  assert.match((await call('GET', `${at}&base=${json.base}&now=${json.now}&path=a.txt`)).json.patch, /\n\+two\n/)
+  // A later instruction keeps the first folder.
+  await call('POST', '/sessions/prompt', { sessionId: id, text: '한 줄 더 넣어 주세요' })
+  assert.equal((await call('GET', at)).json.files.length, 1)
 })
 
 test('a session at its usage limit gets nothing until the reset', async () => {
@@ -1720,4 +1797,154 @@ describe('delegate: work handed to another agent', () => {
     assert.equal((await call('POST', '/delegations', { sessionId: 'dg-from2', agent: 'codex', task: ' ' })).status, 400)
     await app.close()
   })
+})
+
+describe('a session that is done', () => {
+  const activity = (sessionId: string, state: 'working' | 'idle', more: object = {}) => call('POST', '/sessions/activity', { sessionId, state, openTools: 0, ...more })
+  const doneOf = async (id: string) => (await call('GET', '/state')).json.finished[id]
+  const settled = () => new Promise(resolve => setTimeout(resolve, 120))
+  const turn = async (id: string, end: object = { said: '고쳤습니다.', aborted: false }) => {
+    await call('POST', '/sessions', { id, cwd: `/w/${id}` })
+    await activity(id, 'working')
+    await activity(id, 'idle', end)
+  }
+
+  test('is told with its answer once it stayed idle, until it works again', async () => {
+    await turn('fin-1')
+    assert.equal(await doneOf('fin-1'), undefined)
+    await eventually(async () => (await doneOf('fin-1'))?.said === '고쳤습니다.')
+    await activity('fin-1', 'working')
+    assert.equal(await doneOf('fin-1'), undefined)
+    // Idle from the start is no turn that ended.
+    await call('POST', '/sessions', { id: 'fin-2', cwd: '/w/fin-2' })
+    await activity('fin-2', 'idle')
+    await settled()
+    assert.equal(await doneOf('fin-2'), undefined)
+  })
+
+  test('is not one that was stopped, asks something, waits for its subagents or answered another session', async () => {
+    await turn('fin-stop', { said: '하다가', aborted: true })
+    await turn('fin-ask')
+    await call('POST', '/questions', { sessionId: 'fin-ask', question: '배포할까요?', options: [{ key: 'a', label: '예' }] })
+    await turn('fin-agents')
+    await call('POST', '/agents', { sessionId: 'fin-agents', agents: [{ id: 'fin-a1', description: '시험 작성', type: 'x', status: 'running' }] })
+    await call('POST', '/sessions', { id: 'fin-from', cwd: '/w/from' })
+    await call('POST', '/sessions', { id: 'fin-lent', cwd: '/w/lent' })
+    const { json } = await call('POST', '/messages', { sessionId: 'fin-from', to: ['fin-lent'], text: '봐 줘', expectsReply: true })
+    await activity('fin-lent', 'working')
+    await activity('fin-lent', 'idle', { said: '봤습니다.', aborted: false })
+    const asked = bridge.db.prepare("select id from outbox where session_id = 'fin-lent' order by id desc").get() as { id: number } | undefined
+    assert.ok(asked, JSON.stringify(json))
+    await call('POST', '/messages/turn-end', { sessionId: 'fin-lent', ids: [`m${asked.id}`], answer: '봤습니다.' })
+    await settled()
+    for (const id of ['fin-stop', 'fin-ask', 'fin-agents', 'fin-lent']) assert.equal(await doneOf(id), undefined, id)
+  })
+
+  test('a CLI without the mod tells its answer with the end of the turn; only the app reads it', async () => {
+    await call('POST', '/sessions', { id: 'fin-cli', cwd: '/w/cli' })
+    await activity('fin-cli', 'working')
+    await activity('fin-cli', 'idle')
+    await call('POST', '/messages/turn-end', { sessionId: 'fin-cli', answer: '세 파일을 고쳤습니다.', since: Date.now() })
+    await eventually(async () => (await doneOf('fin-cli'))?.said === '세 파일을 고쳤습니다.')
+    const open = await new Promise<string>((resolve, reject) => {
+      const req = request({ socketPath, path: '/state' }, res => {
+        let text = ''
+        res.on('data', chunk => (text += chunk))
+        res.on('end', () => resolve(text))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    assert.deepEqual(JSON.parse(open).finished, {})
+  })
+})
+
+describe('a session its usage limit cut off', () => {
+  const activity = (sessionId: string, state: 'working' | 'idle', more: object = {}) => call('POST', '/sessions/activity', { sessionId, state, openTools: 0, ...more })
+  const usage = (sessionId: string, percentUsed: number, inMs: number) =>
+    call('POST', '/sessions/usage', { sessionId, usage: { rateLimits: [{ kind: 'five_hour', percentUsed, resetsAt: new Date(Date.now() + inMs).toISOString() }] } })
+  const goesOn = async (id: string) => (await call('GET', '/state')).json.goesOn.includes(id)
+  const settled = () => new Promise(resolve => setTimeout(resolve, 120))
+  const cutOff = async (id: string, end: object, inMs = 3600_000) => {
+    await call('POST', '/sessions', { id, cwd: `/w/${id}` })
+    await activity(id, 'working')
+    await usage(id, 100, inMs)
+    await activity(id, 'idle', end)
+    await settled()
+  }
+
+  test('goes on by itself once the limit lifts, and says nothing is done until then', async () => {
+    await cutOff('cut-1', { said: 'You have hit your limit', aborted: false, failed: true })
+    assert.equal(await goesOn('cut-1'), true)
+    assert.equal((await call('GET', '/state')).json.finished['cut-1'], undefined)
+    // Nothing goes in before the reset.
+    assert.deepEqual((await call('POST', '/deliveries/take', { sessionId: 'cut-1' })).json.items, [])
+    await usage('cut-1', 3, 3600_000)
+    const { items } = (await call('POST', '/deliveries/take', { sessionId: 'cut-1' })).json
+    assert.deepEqual(items.map((item: { text: string }) => item.text), ['사용량 한도가 풀렸습니다. 하던 일을 이어서 해 주세요.'])
+    assert.equal(await goesOn('cut-1'), false)
+  })
+
+  test('not when its answer was whole, the limit lifts days from now, or the person said no', async () => {
+    await cutOff('cut-2', { said: '다 고쳤습니다.', aborted: false, failed: false })
+    assert.equal(await goesOn('cut-2'), false)
+    await cutOff('cut-3', { said: '', aborted: false, failed: true }, 3 * 24 * 3600_000)
+    assert.equal(await goesOn('cut-3'), false)
+    // The person may still ask for it, and take it back.
+    assert.equal((await call('POST', '/sessions/resume', { sessionId: 'cut-3', on: true })).json.on, true)
+    assert.equal((await call('POST', '/sessions/resume', { sessionId: 'cut-3', on: false })).json.on, false)
+    await call('POST', '/settings', { key: 'resumeLimited', value: false })
+    await cutOff('cut-4', { said: '', aborted: false, failed: true })
+    assert.equal(await goesOn('cut-4'), false)
+    await call('POST', '/settings', { key: 'resumeLimited', value: null })
+  })
+
+  test('the person who goes on by themselves needs no second start', async () => {
+    await cutOff('cut-5', { said: '', aborted: false, failed: true })
+    assert.equal(await goesOn('cut-5'), true)
+    await activity('cut-5', 'working')
+    assert.equal(await goesOn('cut-5'), false)
+  })
+})
+
+test('a session kept at a command hands its finish to the app, and says at the end how it came out', async () => {
+  const activity = (state: 'working' | 'idle', more: object = {}) => call('POST', '/sessions/activity', { sessionId: 'loop-1', state, openTools: 0, ...more })
+  const loop = (state: string, more: object = {}) => call('POST', '/sessions/loop', { sessionId: 'loop-1', loop: { command: 'pnpm test', max: 5, tries: 1, state, ...more } })
+  let heard = ''
+  const app = request({ socketPath, path: '/stream' }, res => res.on('data', chunk => (heard += chunk)))
+  app.on('error', () => undefined)
+  app.end()
+  await call('POST', '/sessions', { id: 'loop-1', cwd: '/w/loop-1' })
+  // The stream is open once a change arrives on it.
+  await eventually(async () => {
+    await call('POST', '/sessions/name', { sessionId: 'loop-1', name: `n${heard.length}` })
+    return heard.includes('"sessions"')
+  })
+  await loop('working')
+  await activity('working')
+  await activity('idle', { said: '고쳤습니다.', aborted: false })
+  await eventually(async () => heard.includes('"loop-check"'))
+  const state = async () => (await call('GET', '/state')).json
+  assert.equal((await state()).finished['loop-1'], undefined)
+  await loop('passed')
+  assert.deepEqual([(await state()).finished['loop-1'].said, (await state()).loops['loop-1'].state], ['통과했습니다: pnpm test', 'passed'])
+  // Over, it is forgotten once the session goes on.
+  await activity('working')
+  assert.deepEqual([(await state()).finished['loop-1'], (await state()).loops['loop-1']], [undefined, undefined])
+  await loop('gaveUp', { why: 'same' })
+  assert.equal((await state()).finished['loop-1'].stopped, true)
+  app.destroy()
+  await eventually(async () => Object.keys((await state()).loops).length === 0)
+})
+
+test('a session in a work folder of its own belongs to the project the folder was made from', async () => {
+  const folder = { path: '/w/apart/lone-1a2b/fix-login', repo: '/w/lone', branch: 'switchboard/fix-login', base: 'main', at: 1 }
+  await call('POST', '/settings', { key: 'workFolders', value: [folder] })
+  const project = async (id: string, cwd: string) => (await call('POST', '/sessions', { id, cwd })).json.project
+  assert.equal(await project('apart-1', `${folder.path}/lone-web`), 'lone-web')
+  assert.equal(await project('apart-2', folder.path), 'lone')
+  // The folder itself, met later, is the same project; another folder of that name is not.
+  assert.equal(await project('apart-3', '/w/lone'), 'lone')
+  assert.equal(await project('apart-4', '/other/lone'), 'other/lone')
+  await call('POST', '/settings', { key: 'workFolders', value: null })
 })

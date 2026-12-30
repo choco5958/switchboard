@@ -2,7 +2,7 @@
    Canvas, borders and text from Primer; accent blue, success green, attention, danger and done purple.
    The terminal uses Primer's light ANSI colours. Primary buttons are green, as on GitHub. */
 [data-theme='githublight'] {
-  --task-0: #0969da; --task-1: #1a7f37; --task-2: #bc4c00; --task-3: #8250df; --task-4: #1b7c83; --task-5: #bf3989;
+  color-scheme: light;
   --bg: #f6f8fa;
   --panel: #ffffff;
   --panel-2: #f6f8fa;
@@ -26,11 +26,12 @@
   --term-12: #218bff; --term-13: #a475f9; --term-14: #3192aa; --term-15: #8c959f;
   --term-cursor: #0969da;
   --term-selection: #b6e3ff;
-  --tab-indicator: inset 0 -2px 0 #fd8c73;
   /* Primary buttons are GitHub's green; the darker success green keeps white text at 4.5:1. */
   --btn-primary-bg: #1a7f37;
   --btn-primary-line: rgba(31, 35, 40, 0.15);
   --btn-primary-text: #ffffff;
+  --float: #ffffff;
+  --seg-on: #ffffff;
   --scrim: rgba(31, 35, 40, 0.3);
   --shadow-pop: 0 6px 20px rgba(31, 35, 40, 0.15);
   --shadow-modal: 0 20px 60px rgba(31, 35, 40, 0.2);

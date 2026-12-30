@@ -66,7 +66,7 @@ const KO = {
     ' Switchboard 앱의 터미널에서 돌 때는 답이 이 세션에 프롬프트로 입력된다. 앱 밖에서 돌 때는 답이 저절로 들어오지 않으니, ' +
     '하던 일을 마쳤거나 답이 필요해지면 check_answers를 불러 확인한다.',
   check:
-    'Switchboard에서 이 세션 앞으로 온 것 가운데 아직 전달되지 않은 것(ask_decision 질문의 답, IDE에서 보낸 메시지, 진행 보고 요청)을 받아 오고, ' +
+    'Switchboard에서 이 세션 앞으로 온 것 가운데 아직 전달되지 않은 것(ask_decision 질문의 답, 앱에서 보낸 메시지, 진행 보고 요청)을 받아 오고, ' +
     '받은 것은 전달됨으로 표시한다. Switchboard 앱의 터미널에서 돌 때는 답이 프롬프트로 저절로 입력되므로 보통 부를 필요가 없다. ' +
     '앱 밖에서 돌 때는 ask_decision으로 질문한 뒤, 하던 일을 마쳤을 때나 답이 필요할 때 부른다.',
   instructions:
@@ -80,7 +80,7 @@ const EN: typeof KO = {
     ' When this session runs in a Switchboard app terminal, the answer is typed into it as a prompt. When it runs outside the app, ' +
     'answers do not come in by themselves: call check_answers when you finish what you are doing or need the answer.',
   check:
-    'Fetches what Switchboard has for this session that was not delivered yet (answers to ask_decision questions, messages from the IDE, ' +
+    'Fetches what Switchboard has for this session that was not delivered yet (answers to ask_decision questions, messages from the app, ' +
     'progress report requests) and marks it delivered. In a Switchboard app terminal answers are typed in as prompts, so this is rarely needed. ' +
     'Outside the app, call it after ask_decision when you finish what you are doing or need the answer.',
   instructions:
@@ -428,6 +428,8 @@ export function createSession(options: Options, deps: Deps) {
         turnAt = Date.now()
         openTools = 0
         activity()
+        // Names the session, and keeps its folder as it is before the work (POST /sessions/prompt).
+        void call('POST', '/sessions/prompt', { sessionId, text: event.prompt ?? '' }).catch(() => undefined)
       }
       const context = options.abilities.includes('prompt') ? await pendingContext() : undefined
       return context ? { context } : {}

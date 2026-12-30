@@ -9,8 +9,10 @@ const { Terminal } = xterm
 
 export type Screen = { write: (data: string) => void; resize: (cols: number, rows: number) => void; rows: () => string[]; dispose: () => void }
 
-export function createScreen(cols: number, rows: number): Screen {
+// `onTitle`: the title a program sets on its terminal (OSC 0 and 2), each time it sets one.
+export function createScreen(cols: number, rows: number, onTitle?: (title: string) => void): Screen {
   const term = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true })
+  if (onTitle) term.onTitleChange(onTitle)
   return {
     write: data => term.write(data),
     resize: (c, r) => term.resize(Math.max(2, c), Math.max(1, r)),

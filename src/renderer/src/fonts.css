@@ -4,7 +4,8 @@
    Pretendard: the variable font (every weight from one file, all Hangul).
    D2Coding: the KS X 1001 subset (2,350 common Hangul syllables) in two weights, to keep the
    installer small; an installed D2Coding comes first, and a rare syllable falls back to the next
-   font of --mono. */
+   font of --mono. Its range leaves out kana, Chinese characters and their punctuation: an installed
+   D2Coding has some of them, and a Japanese or Chinese line in the terminal mixed two fonts. */
 @font-face {
   font-family: 'Pretendard';
   font-style: normal;
@@ -12,12 +13,23 @@
   font-display: swap;
   src: url('pretendard/dist/web/variable/woff2/PretendardVariable.woff2') format('woff2-variations');
 }
+/* The same file for Latin letters, digits and signs only. Pretendard has some of the Chinese
+   characters, in their Korean shapes: a Chinese or Japanese sentence would mix two fonts. */
+@font-face {
+  font-family: 'Pretendard Latin';
+  font-style: normal;
+  font-weight: 45 920;
+  font-display: swap;
+  src: url('pretendard/dist/web/variable/woff2/PretendardVariable.woff2') format('woff2-variations');
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2070-2BFF;
+}
 @font-face {
   font-family: 'D2Coding';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
   src: local('D2Coding'), local('D2Coding Regular'), url('d2coding/fonts/d2coding-subset.woff2') format('woff2');
+  unicode-range: U+0000-11FF, U+1E00-2E7F, U+3130-318F, U+A960-A97F, U+AC00-D7FF, U+E000-F8FF, U+FF01-FF5E, U+FFE0-FFE6;
 }
 @font-face {
   font-family: 'D2Coding';
@@ -25,4 +37,5 @@
   font-weight: 700;
   font-display: swap;
   src: local('D2Coding Bold'), url('d2coding/fonts/d2coding-bold-subset.woff2') format('woff2');
+  unicode-range: U+0000-11FF, U+1E00-2E7F, U+3130-318F, U+A960-A97F, U+AC00-D7FF, U+E000-F8FF, U+FF01-FF5E, U+FFE0-FFE6;
 }

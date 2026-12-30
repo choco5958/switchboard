@@ -80,6 +80,15 @@ export function tOr(key: string, fallback: string, vars?: Vars): string {
   return template === undefined ? fallback : format(template, vars)
 }
 
+// How a line joins what it says (a project, its agent, when) and how it names a value. Chinese and
+// Japanese have a mark of their own for the first, and Chinese one for the second, with no space after.
+const COMMA: Record<Lang, string> = { ko: ', ', en: ', ', ja: '、', 'zh-CN': '，' }
+const COLON: Record<Lang, string> = { ko: ': ', en: ': ', ja: ': ', 'zh-CN': '：' }
+export const comma = (lang: Lang = current): string => COMMA[lang]
+export const colon = (lang: Lang = current): string => COLON[lang]
+export const listed = (parts: readonly unknown[], lang: Lang = current): string => parts.filter(Boolean).join(COMMA[lang])
+export const labelled = (name: string, value: string, lang: Lang = current): string => name + COLON[lang] + value
+
 // Stored values (task stages, statuses, node fields, event kinds, comment statuses) stay Korean:
 // they are API values in the database and the tool enums. Screens show them through these maps;
 // a value with no entry (a newer kind, free text) shows as it is.
@@ -152,13 +161,31 @@ export const nodeStatusSlug = (value: string): string => slugOf(NODE_STATUS_KEYS
 export const eventKindSlug = (value: string): string => slugOf(EVENT_KIND_KEYS, value)
 export const commentStatusSlug = (value: string): string => slugOf(COMMENT_STATUS_KEYS, value)
 
-// "37초 전" and its kin.
+// "37초 전" and its kin; what happened this moment is "1초 전", never 0.
 export function agoText(ms: number, lang = current): string {
-  const seconds = Math.max(0, Math.round(ms / 1000))
+  const seconds = Math.max(1, Math.round(ms / 1000))
   if (seconds < 60) return tIn(lang, 'time.secondsAgo', { n: seconds })
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return tIn(lang, 'time.minutesAgo', { n: minutes })
   const hours = Math.round(minutes / 60)
   if (hours < 24) return tIn(lang, 'time.hoursAgo', { n: hours })
   return tIn(lang, 'time.daysAgo', { n: Math.round(hours / 24) })
+}
+
+// How long something has been so, as a length: "3분", "2시간".
+export function lengthText(ms: number, lang = current): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  return minutes < 60 ? tIn(lang, 'time.minutes', { n: minutes }) : tIn(lang, 'time.hours', { n: Math.round(minutes / 60) })
+}
+
+// What a permission ask is about, as a question: a command, a change to files, the web, or the tool by name.
+export function approvalQuestion(tool: string, lang = current): string {
+  const name = tool.toLowerCase()
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool)
+  if (mcp) return tIn(lang, 'approval.askUse', { tool: `${mcp[1]}, ${mcp[2]}` })
+  if (/bash|shell|exec|command|terminal/.test(name)) return tIn(lang, 'approval.askRun')
+  if (/write|edit|patch|replace|create|notebook/.test(name)) return tIn(lang, 'approval.askEdit')
+  if (/fetch|web|url|browse/.test(name)) return tIn(lang, 'approval.askWeb')
+  if (/read|view|grep|glob|search|list/.test(name)) return tIn(lang, 'approval.askRead')
+  return tIn(lang, 'approval.askUse', { tool })
 }

@@ -108,6 +108,13 @@ let restate = false
 let activitySentAt = 0
 let activitySent = ''
 const ACTIVITY_BEAT_MS = 15_000
+// What a prompt of Claude Code's own waits for in the terminal while the turn runs ('' for none).
+let waitingFor: '' | 'permission' | 'input' = ''
+let looking = false
+const WAIT_LOOK_MS = 1500
+// How the last turn ended, told with the idle report: what the person hears when a session is done.
+let ending: { said: string; aborted: boolean; failed: boolean } | undefined
+const SAID_MAX = 4000
 // How long a permission ask waits for the person away from the desk before the terminal asks.
 const APPROVAL_WAIT_MS = 6 * 3600_000
 
@@ -358,12 +365,40 @@ async function restore($: Engine): Promise<void> {
 // at once; the same picture again only as a heartbeat, at most every ACTIVITY_BEAT_MS.
 async function reportActivity($: Engine): Promise<void> {
   if (!sessionId) return
-  const picture = `${busy ? 'working' : 'idle'}:${openTools > 0}`
+  const picture = `${busy ? 'working' : 'idle'}:${openTools > 0}:${waitingFor}`
   const at = await $.clock.now()
   if (picture === activitySent && at - activitySentAt < ACTIVITY_BEAT_MS) return
   activitySent = picture
   activitySentAt = at
-  await call($, 'POST', '/sessions/activity', { sessionId, state: busy ? 'working' : 'idle', openTools }).catch(() => undefined)
+  await call($, 'POST', '/sessions/activity', {
+    sessionId,
+    state: busy ? 'working' : 'idle',
+    openTools,
+    ...(waitingFor ? { waiting: waitingFor } : {}),
+    ...(busy || !ending ? {} : ending),
+  }).catch(() => undefined)
+}
+
+// Whether the terminal shows a prompt of Claude Code's own (a permission, a question of its own),
+// looked at while a turn runs. The event that tells of it is newer than CLAUDE_MIN, and a module
+// that names an event its Claude Code does not know is not loaded at all.
+async function watchWaiting($: Engine): Promise<void> {
+  if (looking) return
+  looking = true
+  try {
+    while (busy) {
+      await $.clock.sleep(WAIT_LOOK_MS)
+      const state = (await $.session.info()).state
+      if (!state) return
+      const now = !busy || state.status !== 'waiting' ? '' : /permission|sandbox/.test(state.waitingFor ?? '') ? 'permission' : 'input'
+      if (now === waitingFor) continue
+      waitingFor = now
+      await reportActivity($)
+    }
+  } finally {
+    looking = false
+    waitingFor = ''
+  }
 }
 
 // A session that runs for weeks marks itself seen now and then, so nobody removes its keys.
@@ -738,6 +773,8 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind !== 'composer' && e.origin.kind !== 'bridge') return next(e)
     personPrompts++
+    // Names the session by its first instruction, and keeps its folder as it is before the work.
+    if (sessionId) await call($, 'POST', '/sessions/prompt', { sessionId, text: e.text.slice(0, 4000) }).catch(() => undefined)
     // The person goes on in the terminal: the questions found in the last answer were read there.
     if (sessionId) await call($, 'POST', '/questions/withdraw', { sessionId }).catch(() => undefined)
     const extra = restate ? await restateContext($).catch(() => undefined) : await pendingContext($).catch(() => undefined)
@@ -796,9 +833,11 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       busy = true
+      ending = undefined
       mainTurnId = e.turnId
       turnSignalAt = Date.now()
       void keepTurn($)
+      void watchWaiting($).catch(() => undefined)
       if (turnItems.length > 0 && turnItems.every(id => cancelledIds.has(id))) {
         void $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
       }
@@ -810,6 +849,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       busy = false
+      waitingFor = ''
+      ending = { said: e.answer.slice(0, SAID_MAX), aborted: e.isAborted, failed: e.reason === 'error' }
       turnSignalAt = Date.now()
       openTools = 0
       // An interrupted turn answered nothing: the bridge sends no result for its requests and

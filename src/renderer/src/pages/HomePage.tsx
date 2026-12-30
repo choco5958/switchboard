@@ -1,215 +1,312 @@
-import { useSyncExternalStore } from 'react'
-import type { Approval, BridgeState, Question, Session } from '../../../shared/types'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { Approval, BridgeState, LastTerminal, PastSession, Question, Session } from '../../../shared/types'
 import { agentLabel, type CustomAgent } from '../../../shared/agents'
-import { t } from '../../../shared/i18n'
-import { tx } from '../tx'
-import { ago, optionsOf, queueOf } from '../model'
-import { sendAnswer } from '../answer'
-import { isWaiting, subscribe, takeBack } from '../outbox'
-import { ApprovalItem, ResumeButton, useToast } from '../parts'
-import { rowStateText } from '../Sidebar'
+import { listed, t } from '../../../shared/i18n'
+import { ago, queueOf } from '../model'
+import { ApprovalItem, ResumeButton, TrustAsk, resumeSession, useToast } from '../parts'
+import { QuestionCard } from '../QuestionCard'
+import { rowAgent, rowNote, rowStateText } from '../Sidebar'
 import { needsLook, type SessionRow } from '../sessions'
-import { Badge, Button, EmptyState, cx } from '../ui'
-import { ClaudeMissingNotice, ConnectStep } from '../flows'
+import { StartBox, homeShort } from '../StartBox'
+import { AwayTip } from '../flows'
+import { Button, EmptyState, Fold, cx } from '../ui'
 
-// What a first start looks like: no sessions yet, so instead of empty lists, how to get going.
-function FirstRun({ sessions, onPickFolder }: { sessions: number; onPickFolder: () => void }) {
+// How many past conversations home offers when nothing is open; the records screen has the rest.
+const RECENT = 5
+
+// One session in a list: a press anywhere on it opens it; `children` are more to do with it.
+export function SessionLine({ row, customs, note, strong, children, onOpen }: { row: SessionRow; customs: CustomAgent[]; note?: string; strong?: boolean; children?: ReactNode; onOpen: () => void }) {
   return (
-    <div className="card first-run">
-      <h1>{t('home.start')}</h1>
-      <ClaudeMissingNotice />
-      <ol className="first-run-steps">
-        <li>
-          <b>{t('home.step1')}</b>
-          <p className="quiet">{tx('home.step1Body', { folder: <span className="kbd-like">{t('sidebar.addFolder')}</span> })}</p>
-          <Button variant="link" size="sm" className="inline-link" onClick={onPickFolder}>
-            {t('home.pickNow')}
-          </Button>
-        </li>
-        <li>
-          <b>{t('home.step2')}</b>
-          <p className="quiet">
-            {tx('home.step2Body', { claude: <span className="kbd-like">+</span> })}
-            {sessions > 0 && ` ${t('home.sessionsNow', { n: sessions })}`}
-          </p>
-        </li>
-        <li>
-          <b>{t('home.step3')}</b>
-          <p className="quiet">{t('home.step3Body')}</p>
-        </li>
-        <ConnectStep />
-      </ol>
-    </div>
+    <li className="line" data-state={row.state}>
+      <button type="button" className="line-main" onClick={onOpen}>
+        <span className="state-dot" aria-hidden="true" />
+        <span className="line-text">
+          <span className="line-title">{row.title}</span>
+          <span className="line-about">{listed([row.project, rowAgent(row, customs)])}</span>
+          {note && <span className={cx('line-note', strong && 'strong')}>{note}</span>}
+        </span>
+      </button>
+      {children}
+    </li>
   )
 }
 
-// One question, answered with a press on its option: the answer waits a few seconds for Undo
-// (answer.ts), and anything more (a note, holding, handing it on) is in its session.
-function QuickQuestion({ q, row, onOpen }: { q: Question; row?: SessionRow; onOpen: () => void }) {
-  const toast = useToast()
-  const sending = useSyncExternalStore(subscribe, () => isWaiting(q.id))
-  const options = optionsOf(q)
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <article className={cx('card home-ask', sending && 'sending')} aria-label={`Q${q.id} ${q.question}`}>
-      <div className="home-ask-meta small">
-        <span className="ask-kind warn">{t('row.question')}</span>
-        {q.task_title && <span>{q.task_title}</span>}
-        <span className="quiet">{row ? `${row.project}, ${agentLabel(row.agent)}` : q.project}</span>
-        <span className="spacer" />
-        <span className="quiet">{ago(q.created_at)}</span>
-      </div>
-      <h3 className="home-ask-title">{q.question}</h3>
-      {q.reason && <p className="quiet small home-ask-reason">{q.reason}</p>}
-      <div className="home-ask-actions">
-        {sending ? (
-          <>
-            <span className="quiet small">{t('question.queued')}</span>
-            <Button size="sm" onClick={() => takeBack(q.id)}>
-              {t('common.undo')}
+    <section className="home-section" aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+// What was being done here before, to go on with: only asked for when nothing is open.
+function Recent({ running, onMore }: { running: readonly string[]; onMore: () => void }) {
+  const [list, setList] = useState<PastSession[] | null>(null)
+  useEffect(() => {
+    let gone = false
+    void window.ide.sessionHistory('').then(
+      reply => !gone && setList(reply.sessions.filter(s => s.cwd && !running.includes(s.id)).slice(0, RECENT)),
+      () => !gone && setList([]),
+    )
+    return () => {
+      gone = true
+    }
+    // Asked once: the list stays as it was while the person reads it.
+  }, [])
+  if (!list?.length) return null
+  return (
+    <Section id="home-recent" title={t('home.recent')}>
+      <ul className="lines">
+        {list.map(s => (
+          <li key={`${s.agent}:${s.id}`} className="line">
+            <div className="line-main">
+              <Dot />
+              <span className="line-text">
+                <span className="line-title">{s.title || t('sessions.untitled')}</span>
+                <span className="line-about" title={homeShort(s.cwd)}>
+                  {listed([s.project, agentLabel(s.agent), ago(s.updatedAt)])}
+                </span>
+              </span>
+            </div>
+            <Button size="sm" onClick={() => resumeSession({ cwd: s.cwd, session: s.id, agent: s.agent, title: s.title })}>
+              {t('session.resume')}
             </Button>
-          </>
-        ) : (
-          options.map(o => (
-            <Button key={o.key} size="sm" className={cx('quick-option', o.key === q.recommend && 'recommended')} title={o.label} onClick={() => sendAnswer(q.id, o.key, '', toast)}>
-              <span className="mono-inline quick-key">{o.key}</span>
-              <span className="quick-label">{o.label}</span>
-              {o.key === q.recommend && (
-                <Badge tone="good" fill="solid">
-                  {t('question.recommended')}
-                </Badge>
-              )}
+          </li>
+        ))}
+      </ul>
+      <Button variant="ghost" size="sm" className="home-more" onClick={onMore}>
+        {t('home.allRecent')}
+      </Button>
+    </Section>
+  )
+}
+
+// The sessions open when the app or the computer last went down, to open them all again in one go.
+// `onList`: how many there are, so home does not also show the recent conversations.
+function LastOpen({ customs, onList }: { customs: CustomAgent[]; onList: (n: number) => void }) {
+  const toast = useToast()
+  const [list, setList] = useState<LastTerminal[]>([])
+  const [busy, setBusy] = useState(false)
+  const show = (next: LastTerminal[]) => {
+    setList(next)
+    onList(next.length)
+  }
+  useEffect(() => {
+    void window.ide.lastList().then(show)
+    // Asked once: opened or put away here, it changes here.
+  }, [])
+  const open = async (ids: string[]) => {
+    setBusy(true)
+    const { failed } = await window.ide.lastOpen(ids)
+    setBusy(false)
+    show(await window.ide.lastList())
+    if (failed.length > 0) toast(t('last.failed', { list: listed(failed) }), 'bad')
+  }
+  if (list.length === 0) return null
+  return (
+    <Section id="home-last" title={t('last.title', { n: list.length })}>
+      <p className="quiet">{t('last.lead')}</p>
+      <ul className="lines">
+        {list.map(one => (
+          <li key={one.id} className="line">
+            <div className="line-main">
+              <Dot />
+              <span className="line-text">
+                <span className="line-title">{one.title}</span>
+                <span className="line-about" title={homeShort(one.cwd)}>
+                  {listed([one.cwd.split(/[\\/]/).filter(Boolean).at(-1), agentLabel(one.agent, customs), one.working ? t('last.working') : ''])}
+                </span>
+              </span>
+            </div>
+            <Button size="sm" disabled={busy} onClick={() => void open([one.id])}>
+              {t('session.resume')}
             </Button>
-          ))
-        )}
-        <span className="spacer" />
-        <Button variant="link" size="sm" onClick={onOpen}>
-          {t('home.openSession')}
+          </li>
+        ))}
+      </ul>
+      <div className="home-last-actions">
+        <Button variant="primary" disabled={busy} onClick={() => void open(list.map(one => one.id))}>
+          {t(busy ? 'last.opening' : 'last.openAll')}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={() => void window.ide.lastDrop().then(() => show([]))}>
+          {t('last.drop')}
         </Button>
       </div>
-    </article>
+    </Section>
   )
 }
+
+const Dot = () => <span className="state-dot" aria-hidden="true" />
 
 export function HomePage({
   state,
   rows,
   customs,
+  start,
   resumeOf,
+  peersOf,
   onOpenRow,
+  onCloseRow,
   onOpenQuestion,
-  onPickFolder,
+  onOpenTask,
+  onOpenRecords,
   onAnswerApproval,
 }: {
   state: BridgeState
   rows: SessionRow[]
   customs: CustomAgent[]
+  start: Omit<Parameters<typeof StartBox>[0], 'big' | 'examples'>
   resumeOf: (sessionId: string) => Session | undefined
+  peersOf: (sessionId: string) => { id: string; name: string; label: string }[]
   onOpenRow: (row: SessionRow) => void
+  onCloseRow: (row: SessionRow) => void
   onOpenQuestion: (id: number) => void
-  onPickFolder: () => void
+  onOpenTask: (id: number) => void
+  onOpenRecords: () => void
   onAnswerApproval: (a: Approval, decision: 'allow' | 'deny' | 'terminal', note?: string) => void
 }) {
   const rowOf = (sessionId: string) => rows.find(r => r.session?.id === sessionId)
-  const pending = queueOf(state.questions).pending
+  // How many sessions of the last run can be opened again (LastOpen).
+  const [left, setLeft] = useState(0)
+  const { pending, held } = queueOf(state.questions)
   const approvals = (state.approvals ?? []).filter(a => a.status === 'pending')
+  // A folder to trust is answered here; any other menu of a CLI's own on its terminal.
+  const trusting = rows.filter(r => r.state === 'asking' && r.term?.asking === 'trust')
+  const asking = rows.filter(r => r.state === 'asking' && !trusting.includes(r))
   const look = rows.filter(r => needsLook(r.state))
+  const done = rows.filter(r => r.state === 'done').sort((a, b) => b.since - a.since)
   const working = rows.filter(r => r.state === 'working')
   const dayAgo = Date.now() - 24 * 60 * 60 * 1000
-  const done = state.tasks.filter(task => task.stage === '완료' && task.updated_at > dayAgo)
-  const answers = pending.length + approvals.length
+  const finished = state.tasks.filter(task => task.stage === '완료' && task.updated_at > dayAgo)
+  const answers = pending.length + approvals.length + trusting.length + asking.length
+  // Nobody has run a session here yet: the box alone, with something to try.
+  const fresh = state.sessions.length === 0 && rows.length === 0 && state.tasks.length === 0 && answers === 0
+  const still = answers + look.length + done.length + working.length === 0
 
-  if (rows.length === 0 && state.tasks.length === 0 && answers === 0) {
-    return (
-      <div className="home home-empty">
-        <FirstRun sessions={state.sessions.length} onPickFolder={onPickFolder} />
-      </div>
-    )
-  }
-  const open = (sessionId: string, questionId?: number) => {
+  const from = (sessionId: string, project: string) => {
     const row = rowOf(sessionId)
-    if (row) onOpenRow(row)
-    else if (questionId !== undefined) onOpenQuestion(questionId)
+    return row ? listed([row.title, row.project !== row.title && row.project]) : project
   }
+  const opener = (sessionId: string, questionId?: number) => {
+    const row = rowOf(sessionId)
+    if (row) return () => onOpenRow(row)
+    return questionId === undefined ? undefined : () => onOpenQuestion(questionId)
+  }
+  const question = (q: Question) => (
+    <QuestionCard key={q.id} q={q} place="home" from={from(q.session_id, q.project)} resume={resumeOf(q.session_id)} peers={peersOf(q.session_id)} onOpenSession={opener(q.session_id, q.id)} />
+  )
 
   return (
-    <div className="home">
+    <div className={cx('home', fresh && 'home-fresh')}>
       <header className="home-head">
-        <h1>{t('rail.home')}</h1>
-        <span className="quiet">{t('home.summary', { sessions: rows.filter(r => r.state !== 'ended').length, answers })}</span>
+        <h1>{t('start.title')}</h1>
+        {fresh && <p>{t('home.lead')}</p>}
       </header>
+      <StartBox {...start} big={fresh} examples={fresh} />
+      <LastOpen customs={customs} onList={setLeft} />
 
-      <section className="home-section" aria-labelledby="home-answers">
-        <h2 id="home-answers" className="home-heading warn">
-          {t('home.toAnswer', { n: answers })}
-        </h2>
-        {answers === 0 && <EmptyState className="small">{t('home.nothingToAnswer')}</EmptyState>}
-        <div className="home-asks">
-          {pending.map(q => (
-            <QuickQuestion key={q.id} q={q} row={rowOf(q.session_id)} onOpen={() => open(q.session_id, q.id)} />
-          ))}
-          {approvals.map(a => (
-            <ApprovalItem key={a.id} a={a} onAnswer={(decision, note) => onAnswerApproval(a, decision, note)} />
-          ))}
-        </div>
-      </section>
-
-      {look.length > 0 && (
-        <section className="home-section" aria-labelledby="home-look">
-          <h2 id="home-look" className="home-heading bad">
-            {t('home.toLook', { n: look.length })}
-          </h2>
-          {look.map(row => {
-            const resume = row.session ? resumeOf(row.session.id) : undefined
-            return (
-              <div key={row.key} className="home-line" data-state={row.state}>
-                <span className="state-dot" aria-hidden="true" />
-                <span className="home-line-text">
-                  <b>{row.title}</b>
-                  <span className="quiet small">
-                    {row.project}, {agentLabel(row.agent, customs)}, {rowStateText(row)}
-                  </span>
-                </span>
-                <span className="spacer" />
-                {resume && <ResumeButton session={resume} />}
-                <Button size="sm" onClick={() => onOpenRow(row)}>
-                  {t('home.openSession')}
-                </Button>
-              </div>
-            )
-          })}
-        </section>
+      {answers > 0 && (
+        <Section id="home-answers" title={t('home.toAnswer', { n: answers })}>
+          <div className="asks">
+            {trusting.map(row => (
+              <TrustAsk key={row.key} term={row.term!} from={listed([row.title, row.project !== row.title && row.project])} onOpenSession={() => onOpenRow(row)} onClose={() => onCloseRow(row)} />
+            ))}
+            {pending.map(question)}
+            {approvals.map(a => (
+              <ApprovalItem key={a.id} a={a} from={from(a.session_id, a.project)} onAnswer={(decision, note) => onAnswerApproval(a, decision, note)} onOpenSession={opener(a.session_id)} />
+            ))}
+          </div>
+          {asking.length > 0 && (
+            <ul className="lines">
+              {asking.map(row => (
+                <SessionLine key={row.key} row={row} customs={customs} note={rowNote(row)} strong onOpen={() => onOpenRow(row)}>
+                  <Button size="sm" variant="primary" onClick={() => onOpenRow(row)}>
+                    {t('home.toTerminal')}
+                  </Button>
+                </SessionLine>
+              ))}
+            </ul>
+          )}
+        </Section>
       )}
 
-      <section className="home-section" aria-labelledby="home-working">
-        <h2 id="home-working" className="home-heading">
-          {t('home.working', { n: working.length, done: done.length })}
-        </h2>
-        {working.map(row => (
-          <button key={row.key} type="button" className="home-line interactive" data-state={row.state} onClick={() => onOpenRow(row)}>
-            <span className="state-dot" aria-hidden="true" />
-            <span className="home-line-text">
-              <b>{row.title}</b>
-              <span className="quiet small">
-                {row.project}, {agentLabel(row.agent, customs)}
-                {row.task?.now ? `, ${row.task.now}` : ''}
-              </span>
-            </span>
-          </button>
-        ))}
-        {done.map(task => (
-          <div key={task.id} className="home-line" data-state="ended">
-            <span className="state-dot" aria-hidden="true" />
-            <span className="home-line-text">
-              <b className="quiet">{task.title}</b>
-              <span className="quiet small">
-                {task.project}, {t('home.doneAt', { ago: ago(task.updated_at) })}
-                {task.artifact ? `, ${task.artifact}` : ''}
-              </span>
-            </span>
-          </div>
-        ))}
-        {working.length === 0 && done.length === 0 && <EmptyState className="small">{t('home.nothingRunning')}</EmptyState>}
-      </section>
+      {look.length > 0 && (
+        <Section id="home-look" title={t('home.toLook', { n: look.length })}>
+          <ul className="lines">
+            {look.map(row => {
+              const resume = row.session ? resumeOf(row.session.id) : undefined
+              return (
+                <SessionLine key={row.key} row={row} customs={customs} note={rowNote(row, true)} strong onOpen={() => onOpenRow(row)}>
+                  {resume ? (
+                    <ResumeButton session={resume} />
+                  ) : (
+                    <Button size="sm" onClick={() => onOpenRow(row)}>
+                      {t('home.openSession')}
+                    </Button>
+                  )}
+                </SessionLine>
+              )
+            })}
+          </ul>
+        </Section>
+      )}
+
+      {done.length > 0 && (
+        <Section id="home-done" title={t('home.newlyDone', { n: done.length })}>
+          <ul className="lines">
+            {done.map(row => (
+              <SessionLine key={row.key} row={row} customs={customs} note={row.said} onOpen={() => onOpenRow(row)}>
+                <span className="session-state">{rowStateText(row)}</span>
+              </SessionLine>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {working.length > 0 && (
+        <Section id="home-working" title={t('home.working', { n: working.length })}>
+          <ul className="lines">
+            {working.map(row => (
+              <SessionLine key={row.key} row={row} customs={customs} note={rowNote(row)} onOpen={() => onOpenRow(row)}>
+                <span className="session-state">{rowStateText(row)}</span>
+              </SessionLine>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {held.length > 0 && (
+        <Fold title={t('home.held', { n: held.length })}>
+          <div className="asks">{held.map(question)}</div>
+        </Fold>
+      )}
+
+      {finished.length > 0 && (
+        <Fold title={t('home.finished', { n: finished.length })}>
+          <ul className="lines">
+            {finished.map(task => (
+              <li key={task.id} className="line">
+                <button type="button" className="line-main" onClick={() => onOpenTask(task.id)}>
+                  <Dot />
+                  <span className="line-text">
+                    <span className="line-title">{task.title}</span>
+                    <span className="line-about">{listed([t('home.doneAt', { ago: ago(task.updated_at) }), task.project, task.artifact])}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
+
+      {!fresh && still && (
+        <>
+          <EmptyState>{t(rows.length > 0 ? 'home.allQuiet' : 'home.nothingOpen')}</EmptyState>
+          {left === 0 && <Recent running={state.live ?? []} onMore={onOpenRecords} />}
+        </>
+      )}
+      {!fresh && <AwayTip />}
     </div>
   )
 }

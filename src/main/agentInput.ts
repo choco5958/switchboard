@@ -75,6 +75,31 @@ export function permissionMenu(rows: readonly string[]): boolean {
   return lines.some((line, i) => MARKED.test(line) && lines.slice(Math.max(0, i - 6), i + 7).filter((other, j) => j !== Math.min(i, 6) && OPTION.test(other)).length >= 1)
 }
 
+// The options of that menu as it stands, top to bottom without their marker and number, and which of
+// them is highlighted (-1: none is). Its options are the numbered lines around the highlighted one,
+// or, in a menu without numbers, the lines around it that begin with an option word.
+const LEAD = /^[\s│|┃]*(?:[›❯●▶➤>]\s*)?/
+const NUMBER = /^\d{1,2}[.)]\s*/
+export function menuOptions(rows: readonly string[]): { options: string[]; at: number } {
+  const lines = rows.map(line => line.trimEnd()).filter(line => line.trim() !== '')
+  const marked = lines.findLastIndex(line => MARKED.test(line))
+  if (marked === -1) return { options: [], at: -1 }
+  const bare = (line: string) => line.replace(LEAD, '')
+  const numbered = NUMBER.test(bare(lines[marked]!))
+  const from = Math.max(0, marked - 6)
+  const near = lines.slice(from, marked + 7).map((line, i) => ({ text: bare(line), at: from + i }))
+  const options = near.filter(one => (numbered ? NUMBER.test(one.text) : OPTION.test(one.text)))
+  return { options: options.map(one => one.text.replace(NUMBER, '').replace(/[\s│|┃]+$/, '')), at: options.findIndex(one => one.at === marked) }
+}
+
+// What that menu asks: whether the folder is trusted (every CLI asks the first time it opens in
+// one, and Claude Code's highlighted answer ends the session), or anything else.
+const TRUST = /\btrust (?:this|the) (?:folder|directory|workspace|files|contents)/i
+export function menuAsks(rows: readonly string[]): 'trust' | 'menu' | null {
+  if (!permissionMenu(rows)) return null
+  return rows.some(row => TRUST.test(row)) ? 'trust' : 'menu'
+}
+
 // The shell's own prompt on the last line: PowerShell's "PS C:\work>" or cmd's "C:\work>".
 // A prompt the person styled themselves (oh-my-posh and the like) is not recognised.
 const SHELL_PROMPT = /^(?:PS [^>]*|[A-Za-z]:\\[^>]*)>$/

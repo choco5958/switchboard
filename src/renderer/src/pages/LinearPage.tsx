@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import type { LinearIssue, Session } from '../../../shared/types'
 import { pickSession } from '../../../shared/projects'
 import { useToast } from '../parts'
-import { t, type Key } from '../../../shared/i18n'
-import { Button, Chip, EmptyState, Notice, Select } from '../ui'
+import { listed, t, type Key } from '../../../shared/i18n'
+import { SessionPicker, sessionLabel } from '../SessionPicker'
+import { Button, EmptyState, Notice, Page, Segmented } from '../ui'
 
-const FILTERS: [string, Key][] = [
+type Filter = 'assigned' | 'open' | 'created' | 'all'
+const FILTERS: [Filter, Key][] = [
   ['assigned', 'linear.assigned'],
   ['open', 'linear.open'],
   ['created', 'linear.created'],
@@ -26,17 +28,17 @@ export function linearPrompt(issue: LinearIssue): string {
   return lines.join('\n')
 }
 
-// sessions: those of the project in view; the newest one receives unless the person picks another.
+// Linear issues to hand to a session as work. The newest session gets them unless another is picked.
 export function LinearPage({ sessions }: { sessions: Session[] }) {
   const toast = useToast()
-  const NO_SESSION = t('linear.noSession')
-  const [filter, setFilter] = useState('assigned')
+  const [filter, setFilter] = useState<Filter>('assigned')
   const [issues, setIssues] = useState<LinearIssue[]>([])
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [again, setAgain] = useState(0)
   const [target, setTarget] = useState('')
   const [sent, setSent] = useState<string[]>([])
-  const targetId = (sessions.some(s => s.id === target) ? target : pickSession(sessions, null)?.id) ?? ''
+  const session = sessions.find(s => s.id === target) ?? pickSession(sessions, null)
 
   useEffect(() => {
     // A filter changed before the last list came back: that late answer is for the old filter.
@@ -51,79 +53,58 @@ export function LinearPage({ sessions }: { sessions: Session[] }) {
     return () => {
       stale = true
     }
-  }, [filter])
+  }, [filter, again])
 
   const send = async (issue: LinearIssue) => {
-    if (!targetId) return
-    const reply = await window.ide.send(targetId, linearPrompt(issue), 'Linear', '')
-    if (reply.ok) {
-      setSent(list => [...list, issue.identifier ?? issue.id ?? ''])
-      toast(t('linear.sent', { id: issue.identifier ?? '', session: targetId.slice(0, 8) }))
-    } else toast(t('linear.sendFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
+    if (!session) return
+    const reply = await window.ide.send(session.id, linearPrompt(issue), 'Linear', '')
+    if (!reply.ok) return toast(t('linear.sendFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
+    setSent(list => [...list, issue.identifier ?? issue.id ?? ''])
+    toast(t('linear.sent', { id: issue.identifier ?? '', session: sessionLabel(session) }))
   }
 
   return (
-    <div className="card wide">
-      <h1>{t('linear.title')}</h1>
-      <p className="quiet small">{t('linear.intro')}</p>
-      <div className="linear-bar">
-        {FILTERS.map(([key, label]) => (
-          <Chip key={key} on={filter === key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-            {t(label)}
-          </Chip>
-        ))}
-        <span className="spacer" />
-        <span className="small quiet">{t('linear.target')}</span>
-        {sessions.length === 0 ? (
-          <span className="small quiet" title={NO_SESSION}>
-            {t('linear.none')}
-          </span>
-        ) : (
-          <Select compact aria-label={t('linear.target')} value={targetId} onChange={event => setTarget(event.target.value)}>
-            {sessions.map(s => (
-              <option key={s.id} value={s.id}>
-                {s.project} ({s.id.slice(0, 8)})
-              </option>
-            ))}
-          </Select>
-        )}
+    <Page title={t('linear.title')} lead={t('linear.intro')}>
+      <div className="section-head">
+        <Segmented<Filter> label={t('linear.filter')} value={filter} onChange={setFilter} items={FILTERS.map(([key, label]) => ({ key, label: t(label) }))} />
+        {session && <SessionPicker sessions={sessions} value={session} onChange={setTarget} />}
       </div>
-      {sessions.length === 0 && <p className="quiet small">{NO_SESSION}</p>}
-      {loading && <p className="quiet">{t('linear.loading')}</p>}
-      {error && (
-        <Notice tone="error" title={t('linear.error')}>
-          <span className="quiet small">{error}</span>
+      {!session && <Notice tone="info">{t('linear.noSession')}</Notice>}
+      {error ? (
+        <Notice
+          tone="error"
+          title={t('linear.error')}
+          action={
+            <Button size="sm" onClick={() => setAgain(n => n + 1)}>
+              {t('common.retry')}
+            </Button>
+          }
+        >
+          {error}
         </Notice>
-      )}
-      {!loading && !error && issues.length === 0 && <EmptyState>{t('linear.empty')}</EmptyState>}
-      <table className="history">
-        <tbody>
+      ) : issues.length === 0 ? (
+        <EmptyState>{t(loading ? 'common.loading' : 'linear.empty')}</EmptyState>
+      ) : (
+        <ul className="lines" aria-busy={loading}>
           {issues.map(issue => {
             const key = issue.identifier ?? issue.id ?? ''
+            const done = sent.includes(key)
             return (
-              <tr key={key}>
-                <td className="mono">{issue.identifier}</td>
-                <td>
-                  {issue.title}
-                  <div className="quiet small">
-                    {[nameOf(issue.state), nameOf(issue.team), nameOf(issue.assignee)].filter(Boolean).join(', ')}
-                  </div>
-                </td>
-                <td>
-                  <Button
-                    variant="link"
-                    disabled={!targetId || sent.includes(key)}
-                    title={targetId ? undefined : NO_SESSION}
-                    onClick={() => void send(issue)}
-                  >
-                    {sent.includes(key) ? t('linear.sentShort') : t('linear.send')}
-                  </Button>
-                </td>
-              </tr>
+              <li key={key} className="line">
+                <div className="line-main">
+                  <span className="line-text">
+                    <span className="line-title">{issue.title}</span>
+                    <span className="line-about">{listed([issue.identifier, nameOf(issue.state), nameOf(issue.team), nameOf(issue.assignee)])}</span>
+                  </span>
+                </div>
+                <Button size="sm" disabled={!session || done} onClick={() => void send(issue)}>
+                  {t(done ? 'linear.sentShort' : 'linear.send')}
+                </Button>
+              </li>
             )
           })}
-        </tbody>
-      </table>
-    </div>
+        </ul>
+      )}
+    </Page>
   )
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { GraphNode, Question, Task } from '../../shared/types'
-import { ago, attentionOf, keyAction, keyWorks, layoutGraph, optionKeys, nextAfter, optionsOf, queueOf, reachOf, resumable, reviewLoops, stageCounts, stripTaskPrefix, taskFacts, taskOfEvent, tasksByProject, waitingFirst } from './model'
+import { ago, attentionOf, eventText, forTime, keyAction, keyWorks, layoutGraph, optionKeys, optionsOf, queueOf, reachOf, resumable, reviewLoops, taskFacts, taskOfEvent, waitingFirst } from './model'
 
 const q = (id: number, status: Question['status'] = 'pending'): Question => ({
   id,
@@ -29,13 +29,6 @@ describe('queue', () => {
     const { pending, held } = queueOf([q(3), q(1), q(2, 'held'), q(4, 'answered')])
     expect(pending.map(one => one.id)).toEqual([1, 3])
     expect(held.map(one => one.id)).toEqual([2])
-  })
-
-  test('next selection moves forward, then wraps, then empties', () => {
-    const list = [q(1), q(3), q(5)]
-    expect(nextAfter(list, 3)).toBe(5)
-    expect(nextAfter(list, 5)).toBe(1)
-    expect(nextAfter([q(5)], 5)).toBeNull()
   })
 
   test('broken options read as none', () => {
@@ -89,13 +82,10 @@ describe('keys', () => {
   })
 })
 
-test('tasks group by project, sorted', () => {
-  const task = (project: string, title: string) => ({ project, title }) as Task
-  const groups = tasksByProject([task('shop', 'a'), task('blog', 'b'), task('shop', 'c')])
-  expect(groups.map(([project, list]) => [project, list.length])).toEqual([
-    ['blog', 1],
-    ['shop', 2],
-  ])
+test('how long something has gone on', () => {
+  expect(forTime(0, 20_000)).toBe('1분')
+  expect(forTime(0, 5 * 60_000)).toBe('5분')
+  expect(forTime(0, 150 * 60_000)).toBe('3시간')
 })
 
 test('relative time', () => {
@@ -127,15 +117,6 @@ describe('graph layout', () => {
     expect(placed).toHaveLength(3)
     expect(placed.every(p => p.col >= 0)).toBe(true)
   })
-
-  test('stage counts', () => {
-    const counts = stageCounts([
-      node('a', [], { stage: '요구', status: '끝' }),
-      node('b', [], { stage: '작업' }),
-      node('c', [], { stage: '작업', status: '끝' }),
-    ])
-    expect(counts.map(c => `${c.stage} ${c.done}/${c.total}`)).toEqual(['요구 1/1', '설계 0/0', '작업 1/2', '완료 0/0'])
-  })
 })
 
 describe('review loops', () => {
@@ -160,9 +141,11 @@ describe('review loops', () => {
 
 describe('log lines', () => {
   test('drop the [task::node] prefix of agent descriptions', () => {
-    expect(stripTaskPrefix('running: [메인 시나리오 E2E 회귀::s1] 시나리오1 지적 반영')).toBe('running: 시나리오1 지적 반영')
-    expect(stripTaskPrefix('[a::b]할 일')).toBe('할 일')
-    expect(stripTaskPrefix('[보통 괄호] 그대로')).toBe('[보통 괄호] 그대로')
+    expect(eventText('running: [메인 시나리오 E2E 회귀::s1] 시나리오1 지적 반영')).toBe('running: 시나리오1 지적 반영')
+    expect(eventText('[a::b]할 일')).toBe('할 일')
+    expect(eventText('[보통 괄호] 그대로')).toBe('[보통 괄호] 그대로')
+    expect(eventText('Q12 어느 색으로 할까요?')).toBe('어느 색으로 할까요?')
+    expect(eventText('Q3분기 보고')).toBe('Q3분기 보고')
   })
 
   test('find the task of a line by session and title', () => {

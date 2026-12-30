@@ -1,39 +1,44 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Approval, BridgeState, CommandKind, GraphNode, Question, TermInfo } from '../../shared/types'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Approval, BridgeState, CommandKind, Question, TermInfo } from '../../shared/types'
 import { Palette, type PaletteItem } from './Palette'
-import { PropsPanel } from './PropsPanel'
 import { DECISION_KEYS_KEY, QuestionCard } from './QuestionCard'
 import { TaskView } from './TaskView'
 import { StatusFooter } from './TopBar'
 import { queueOf, reachOf, resumable, taskFacts, type Attention } from './model'
-import { ArchivePage } from './pages/ArchivePage'
 import { DebugPage } from './pages/DebugPage'
 import { BROWSER_LAN_KEY } from './agentBrowser'
 import { DebugPanel, DirectInput } from './pages/DebugPanel'
 import { GalleryPage } from './pages/GalleryPage'
 import { HomePage } from './pages/HomePage'
 import { LinearPage } from './pages/LinearPage'
-import { LogPage } from './pages/LogPage'
-import { SessionsPage } from './pages/SessionsPage'
+import { OfflinePage, ProblemLine, type Problem } from './pages/OfflinePage'
+import { RecordsPage } from './pages/RecordsPage'
+import { RoutinesPage } from './pages/RoutinesPage'
 import { FIRST_SECTION, SettingsNav, SettingsPage, sectionOf } from './pages/SettingsPage'
 import { HIDDEN_KEY, REMOVED_KEY, hiddenProjects, isRunning, removedProjects, stillRemoved, nameForFolder, pickSession, projectFolders, projectOfCwd, projectsOf, savedProjects } from '../../shared/projects'
 import { SHOW_TERMINAL, TerminalStage, agentChoices, useTerminals } from './Dock'
-import { History, Toast, ToastProvider, useToastList } from './parts'
-import { Button, Notice } from './ui'
+import { Toast, ToastProvider, useToastList } from './parts'
+import { Button, Notice, Page } from './ui'
 import { resendLeft, waitingIds } from './outbox'
+import { sessionName } from '../../shared/sessionName'
 import { stalledSessions } from '../../shared/stall'
 import { limitedUntil } from '../../shared/limit'
 import { CUSTOM_AGENTS_KEY, SHOW_OTHER_AGENTS_KEY, agentLabel, agentTags, customAgents, showOtherAgents } from '../../shared/agents'
-import { HOME, tabKey, type Tab } from './tabs'
-import { applyTheme } from './theme'
+import { HOME, isRecord, tabKey, type Tab } from './tabs'
+import { DEFAULT_THEME, applyTheme, lastTheme, systemDark, themeOf, watchSystemDark } from './theme'
+import { flipTheme, isLight } from './taskInfo'
 import { installSettingSaver, postSetting, saveSetting, settle, withPending, type Pending } from './settings'
-import { LOCALE_TAG, resolveLang, setLang, stageLabel, t } from '../../shared/i18n'
+import { approvalQuestion, listed, LOCALE_TAG, resolveLang, setLang, stageLabel, t } from '../../shared/i18n'
 import { waitCount, waitParts } from './waiting'
-import { isHelpKey, isPaletteKey, isSettingsKey } from './shortcuts'
-import { OPEN_SETTINGS, ShortcutHelp } from './flows'
-import { sessionRows, termKey, type SessionRow } from './sessions'
-import { Sidebar, rowStateText, type NavItem } from './Sidebar'
-import { SessionView, type NextUp } from './SessionView'
+import { MAC, isHelpKey, isNewKey, isNextKey, isPaletteKey, isSettingsKey, sessionNumber } from './shortcuts'
+import { CloseDialog, LoopDialog, OPEN_SETTINGS, RenameDialog, ShortcutHelp } from './flows'
+import { nextWaiting, sessionRows, termKey, type SessionRow } from './sessions'
+import { Sidebar, rowAgent, rowNote, rowStateText, type NavItem } from './Sidebar'
+import { SessionView } from './SessionView'
+import { INSTALL_AGENT, StartDialog, homeShort, type StartAnswer } from './StartBox'
+import { useSeen } from './seen'
+import { removeWorkFolder } from './WorkFolders'
+import { WORK_FOLDERS_KEY, homeOf, workFolders, type WorkFolder } from '../../shared/workFolders'
 import { Incoming } from './Incoming'
 
 const EMPTY: BridgeState = {
@@ -53,6 +58,7 @@ const EMPTY: BridgeState = {
 // What the main area shows: home, one session (its sidebar row's key), or another screen.
 type Route = Tab | { kind: 'session'; key: string }
 const ROUTE_KEY = 'claude-ide:route'
+const LAST_DARK_KEY = 'claude-ide:last-dark-theme'
 
 // The component gallery is for building the IDE: shown in development or when the settings ask for it.
 export function devMenuShown(settings: Record<string, unknown>): boolean {
@@ -67,6 +73,9 @@ function loadRoute(): Route {
     return HOME
   }
 }
+
+// A shortcut as this system writes it.
+const chord = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`)
 
 const routeKey = (route: Route): string => (route.kind === 'session' ? route.key : tabKey(route))
 
@@ -85,7 +94,7 @@ export function App() {
   // null until the first check, so the app never flashes the disconnected notice on start.
   const [connected, setConnected] = useState<boolean | null>(null)
   // The bridge stays down: after a while, why (the log's last line), with a way to open the log.
-  const [problem, setProblem] = useState<{ log: string; last: string } | null>(null)
+  const [problem, setProblem] = useState<Problem | null>(null)
   useEffect(() => {
     if (connected !== false) {
       setProblem(null)
@@ -110,7 +119,7 @@ export function App() {
   const liveRef = useRef(true)
   // The notification click arrives through an effect that runs once; the ref keeps it calling the latest openQuestion.
   const openQuestionRef = useRef<(id: number) => void>(() => undefined)
-  const [pickedNode, setPickedNode] = useState<GraphNode | null>(null)
+  const openSessionRef = useRef<(id: string) => void>(() => undefined)
   // Feature area: UI language. Set before the children render, so one render redraws every string.
   const lang = resolveLang(state.settings.lang, navigator.language)
   setLang(lang)
@@ -190,8 +199,10 @@ export function App() {
     })
     const offConnection = window.ide.onConnection(setConnected)
     const offNotify = window.ide.onNotifyOpen(id => openQuestionRef.current(id))
+    const offSession = window.ide.onNotifySession(id => openSessionRef.current(id))
     return () => {
       offNotify()
+      offSession()
       offChange()
       offConnection()
     }
@@ -205,17 +216,38 @@ export function App() {
     }
   }, [route])
 
+  // The theme: the saved one, else the default in the system's light or dark. Until the settings
+  // are read it is the one of the last run (main.tsx), so the first frames do not change colour.
+  const [dark, setDark] = useState(systemDark)
+  useEffect(() => watchSystemDark(setDark), [])
+  const theme = loaded ? themeOf(state.settings.theme, dark) : lastTheme()
   useEffect(() => {
-    applyTheme(state.settings.theme)
-  }, [state.settings.theme])
+    if (loaded) applyTheme(theme)
+  }, [loaded, theme])
 
+  // The new-session dialog, for a folder when it was opened from a project.
+  const [starting, setStarting] = useState<{ cwd?: string } | null>(null)
+  const goNextRef = useRef<() => void>(() => undefined)
   // The shortcut list (? or ⌘/); shortcuts.ts names every key the app listens for.
   const [help, setHelp] = useState(false)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const n = sessionNumber(event)
       if (isPaletteKey(event)) {
         event.preventDefault()
         setPalette(open => !open)
+      } else if (isNewKey(event)) {
+        event.preventDefault()
+        setPalette(false)
+        setHelp(false)
+        setStarting(open => open ?? {})
+      } else if (isNextKey(event)) {
+        event.preventDefault()
+        goNextRef.current()
+      } else if (n) {
+        event.preventDefault()
+        // In the order the sidebar shows them, folded projects left out.
+        document.querySelectorAll<HTMLButtonElement>('.sidebar .session-row')[n - 1]?.click()
       } else if (isSettingsKey(event)) {
         event.preventDefault()
         setPalette(false)
@@ -252,6 +284,14 @@ export function App() {
   }, [openSettingsAt])
 
   const saved = useMemo(() => savedProjects(state.settings.projects), [state.settings.projects])
+  // The sessions' own work folders; one just made is known here before the setting comes back.
+  const [justMade, setJustMade] = useState<WorkFolder | null>(null)
+  const apart = useMemo(() => {
+    const list = workFolders(state.settings[WORK_FOLDERS_KEY])
+    return justMade && !list.some(f => f.path === justMade.path) ? [...list, justMade] : list
+  }, [state.settings, justMade])
+  const apartRef = useRef(apart)
+  apartRef.current = apart
   // Every project, for names and folders; the sidebar leaves out the ones taken off the list.
   const allProjects = useMemo(() => projectsOf(state, saved), [state, saved])
   const hidden = useMemo(() => hiddenProjects(state.settings[HIDDEN_KEY]), [state.settings])
@@ -285,6 +325,7 @@ export function App() {
   const pickProject = async () => {
     const cwd = await window.ide.pickFolder()
     if (cwd) await addProject(cwd)
+    return cwd
   }
 
   // The app's terminals. One just opened (+, resume, a ccr slot) shows at once.
@@ -292,7 +333,7 @@ export function App() {
   routeRef.current = route
   const rowsRef = useRef<SessionRow[]>([])
   const terminals = useTerminals({
-    onFolder: cwd => void addProject(cwd),
+    onFolder: cwd => void addProject(homeOf(apartRef.current, cwd)),
     onOpened: (term: TermInfo) => setRoute({ kind: 'session', key: termKey(term.id) }),
     slotFolder: () => {
       const current = routeRef.current
@@ -308,6 +349,18 @@ export function App() {
     window.addEventListener(SHOW_TERMINAL, show)
     return () => window.removeEventListener(SHOW_TERMINAL, show)
   }, [])
+
+  // The command that installs a CLI, left at a terminal's prompt in the home folder: the person
+  // reads it and presses Enter.
+  const openIn = terminals.openIn
+  useEffect(() => {
+    const install = (event: Event) => {
+      const { label, command } = (event as CustomEvent<{ label: string; command: string }>).detail
+      void openIn('~', 'shell', { title: t('start.installing', { label }), prompt: command })
+    }
+    window.addEventListener(INSTALL_AGENT, install)
+    return () => window.removeEventListener(INSTALL_AGENT, install)
+  }, [openIn])
 
   // A stall is time passing without events, so the check runs on a clock as well.
   const [clockNow, setClockNow] = useState(() => Date.now())
@@ -329,6 +382,7 @@ export function App() {
     [state.tasks, state.questions, state.nodes, state.sessions, state.live, stalled, limited],
   )
   const attentionOfTask = (task: BridgeState['tasks'][number]): Attention | null => facts.get(task.id)?.attention ?? null
+  const { seen, look } = useSeen()
   // The sidebar's rows (sessions.ts): every app terminal and every session that still matters.
   const rows = useMemo(
     () =>
@@ -341,14 +395,19 @@ export function App() {
         terms: terminals.terms,
         stalled,
         limited,
-        projectOf: (cwd, fallback) => projectOfCwd(allProjects, cwd) ?? fallback,
+        projectOf: (cwd, fallback) => projectOfCwd(allProjects, homeOf(apart, cwd)) ?? fallback,
+        folders: apart,
         delegations: state.delegations ?? [],
+        activity: state.activity,
+        finished: state.finished,
+        goesOn: state.goesOn,
+        seen,
       }),
-    [state.sessions, state.live, state.tasks, state.questions, state.approvals, terminals.terms, stalled, limited, allProjects, state.delegations],
+    [state.sessions, state.live, state.tasks, state.questions, state.approvals, terminals.terms, stalled, limited, allProjects, apart, state.delegations, state.activity, state.finished, state.goesOn, seen],
   )
   rowsRef.current = rows
-  // The one "waiting for me" count (waiting.ts): home in the sidebar and the palette.
-  const wait = waitCount(state, attentionOfTask)
+  // The one count of what waits for the person (waiting.ts): the sidebar's lamp and the palette.
+  const wait = waitCount(state, attentionOfTask, rows.filter(r => r.state === 'asking').length)
   const reachOfQuestion = (q: Question) => reachOf(state.sessions.find(s => s.id === q.session_id), state.live ?? [])
   // A gone Claude session to open again; none while the bridge is away, as every session looks gone then.
   const resumeOf = (sessionId: string) => {
@@ -364,10 +423,27 @@ export function App() {
     setRoute(row ? { kind: 'session', key: row.key } : { kind: 'question', id })
   }
   openQuestionRef.current = openQuestion
+  openSessionRef.current = id => {
+    const row = rowOfSession(id)
+    if (row) openRow(row)
+  }
   const openTask = (id: number) => open({ kind: 'task', id })
   // Reports, syncs and Linear sends go to the session in view, else the newest one.
   const viewRow = route.kind === 'session' ? rows.find(r => r.key === route.key) : undefined
+  // What is on screen while the window has focus has been seen: marked before it is drawn, so a turn
+  // that ends under the person's eyes never lights as something new.
+  const viewId = viewRow?.session?.id
+  const viewSince = viewRow?.since
+  useLayoutEffect(() => {
+    if (!viewId) return
+    const mark = () => document.hasFocus() && look(viewId, Date.now())
+    mark()
+    window.addEventListener('focus', mark)
+    return () => window.removeEventListener('focus', mark)
+  }, [viewId, viewSince, look])
   const latestSession = useMemo(() => viewRow?.session ?? pickSession(state.sessions, null), [viewRow, state.sessions])
+  // What the person knows it by.
+  const sessionHint = latestSession ? sessionName(latestSession) || latestSession.project : undefined
   const showDev = devMenuShown(state.settings)
   // Linear comes through Orca's CLI; without Orca the screen could only show an error.
   const [linearOk, setLinearOk] = useState(false)
@@ -385,18 +461,59 @@ export function App() {
     [latestSession, toast, NO_SESSION],
   )
   const ask = async (kind: 'report' | 'sync') => {
-    const id = latestSession?.id
-    if ((await command(kind)) && id) toast(t(kind === 'report' ? 'app.askedReport' : 'app.askedSync', { id: id.slice(0, 8) }))
+    if ((await command(kind)) && sessionHint) toast(t(kind === 'report' ? 'app.askedReport' : 'app.askedSync', { name: sessionHint }))
   }
   const answerApproval = async (a: Approval, decision: 'allow' | 'deny' | 'terminal', note?: string) => {
     const reply = await window.ide.approve(a.id, decision, note)
     if (!reply.ok) toast(t('approval.answerFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
   }
-  const launch = (cwd: string, choice: { kind: string; warn?: string; blocked?: boolean; title?: string; installed?: boolean }) => {
-    if (choice.installed === false || choice.blocked) return toast(choice.title ?? choice.warn ?? '', 'bad')
+  const startSession = async ({ cwd, choice, text, apart: alone }: StartAnswer) => {
     if (choice.warn) toast(choice.warn, 'info')
-    if (choice.kind !== 'shell' && choice.kind !== state.settings.defaultAgent) void saveSetting('defaultAgent', choice.kind)
-    void terminals.openIn(cwd, choice.kind)
+    if (choice.kind !== state.settings.defaultAgent) void saveSetting('defaultAgent', choice.kind)
+    const own = alone ? await window.ide.workMake(cwd, text) : null
+    if (own && 'error' in own) {
+      toast(own.error, 'bad')
+      return false
+    }
+    if (own) {
+      setJustMade(own.folder)
+      apartRef.current = [...apartRef.current, own.folder]
+    }
+    const made = await terminals.openIn(own ? own.at : cwd, choice.kind, text ? { prompt: text } : {})
+    if (made) setStarting(null)
+    else if (own) void window.ide.workRemove(own.folder.path, false)
+    return made !== null
+  }
+  const openShell = (cwd: string) => {
+    setStarting(null)
+    void terminals.openIn(cwd, 'shell')
+  }
+  // The next session that waits, from the one in view on (⌘J and the sidebar's lamp).
+  const goNext = () => {
+    const next = nextWaiting(rows, route.kind === 'session' ? route.key : null)
+    if (next) openRow(next)
+    else if (wait.answers > 0) open(HOME)
+    else toast(t('side.nothingWaits'), 'info')
+  }
+  goNextRef.current = goNext
+  const [renaming, setRenaming] = useState<SessionRow | null>(null)
+  const [looping, setLooping] = useState<{ sessionId: string; cwd: string } | null>(null)
+  const renameSession = async (row: SessionRow, name: string) => {
+    if (!row.session) return
+    const reply = await window.ide.renameSession(row.session.id, name)
+    if (!reply.ok) toast(t('session.renameFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
+  }
+  // Closing a terminal ends what runs in it: a running agent's asks first, by the session's name.
+  const [closing, setClosing] = useState<SessionRow | null>(null)
+  const closeTerm = (id: string) => void terminals.close(id).then(() => setRoute(current => (current.kind === 'session' && current.key === termKey(id) ? HOME : current)))
+  // The work folder of its own a session leaves behind, unless another session is in it too.
+  const folderToAsk = (row: SessionRow) => (row.apart && !rows.some(r => r.key !== row.key && r.apart?.path === row.apart!.path) ? row.apart : undefined)
+  const askClose = (row: SessionRow) => {
+    if (!row.term) return
+    // An agent that still asks whether to trust the folder has done nothing yet.
+    const runs = row.term.alive && row.agent !== 'shell' && row.term.asking !== 'trust'
+    if (runs || folderToAsk(row)) setClosing(row)
+    else closeTerm(row.term.id)
   }
 
   // Only the done tasks; the label counts the same tasks.
@@ -413,38 +530,55 @@ export function App() {
   const doneCount = state.tasks.filter(task => task.stage === '완료').length
   // Never connected yet: the empty lists say nothing about the data, so they say so.
   const offline = connected === false && !loaded
-  const sessionHint = latestSession ? t('app.sessionHint', { id: latestSession.id.slice(0, 8), project: latestSession.project }) : undefined
   const choices = agentChoices(terminals.found, customs, showOtherAgents(state.settings[SHOW_OTHER_AGENTS_KEY]), typeof state.settings.defaultAgent === 'string' ? state.settings.defaultAgent : undefined)
+  // Where a new session can open: every project on the list, the one worked in last first.
+  const start = {
+    folders: projects.filter(p => p.cwd).sort((a, b) => b.active - a.active).map(p => ({ name: p.name, cwd: p.cwd, busy: rows.some(r => r.cwd === p.cwd && r.state === 'working') })),
+    choices,
+    onPickFolder: pickProject,
+    onStart: startSession,
+    onShell: openShell,
+  }
+  const flip = () => {
+    let lastDark: string | undefined
+    try {
+      lastDark = localStorage.getItem(LAST_DARK_KEY) ?? undefined
+      const next = flipTheme(theme, lastDark, DEFAULT_THEME)
+      localStorage.setItem(LAST_DARK_KEY, next.lastDark)
+    } catch {
+      // per-viewer convenience only
+    }
+    void saveSetting('theme', flipTheme(theme, lastDark, DEFAULT_THEME).theme)
+  }
 
   // The other screens, at the bottom of the sidebar and in the palette.
   const nav: NavItem[] = [
-    { icon: 'debug' as const, label: t('rail.debug'), key: 'debug', onOpen: () => open({ kind: 'debug' }) },
-    { icon: 'sessions' as const, label: t('rail.sessions'), key: 'sessions', onOpen: () => open({ kind: 'sessions' }) },
-    { icon: 'history' as const, label: t('rail.history'), key: 'history', onOpen: () => open({ kind: 'history' }) },
-    { icon: 'log' as const, label: t('rail.log'), key: 'log', onOpen: () => open({ kind: 'log' }) },
-    { icon: 'archive' as const, label: t('rail.archive'), key: 'archive', onOpen: () => open({ kind: 'archive' }) },
-    ...(linearOk ? [{ icon: 'linear' as const, label: 'Linear', key: 'linear', onOpen: () => open({ kind: 'linear' }) }] : []),
-    ...(showDev ? [{ icon: 'gallery' as const, label: t('rail.gallery'), key: 'gallery', onOpen: () => open({ kind: 'gallery' }) }] : []),
+    { icon: 'browser' as const, label: t('rail.debug'), key: 'debug', on: route.kind === 'debug', onOpen: () => open({ kind: 'debug' }) },
+    { icon: 'clock' as const, label: t('rail.routines'), key: 'routines', on: route.kind === 'routines', onOpen: () => open({ kind: 'routines' }) },
+    { icon: 'history' as const, label: t('rail.records'), key: 'records', on: isRecord(route.kind), onOpen: () => open({ kind: 'sessions' }) },
+    ...(linearOk ? [{ icon: 'linear' as const, label: 'Linear', key: 'linear', on: route.kind === 'linear', onOpen: () => open({ kind: 'linear' }) }] : []),
+    ...(showDev ? [{ icon: 'gallery' as const, label: t('rail.gallery'), key: 'gallery', on: route.kind === 'gallery', onOpen: () => open({ kind: 'gallery' }) }] : []),
+    { icon: 'settings' as const, label: t('rail.settings'), key: 'settings', on: false, onOpen: () => open({ kind: 'settings' }) },
   ]
 
   // Built only while the palette is open; a busy bridge redraws the app many times a second.
   const paletteItems = (): PaletteItem[] => [
-    ...rows.map(row => ({ id: `s${row.key}`, group: t('palette.groupSession'), label: row.title, hint: [row.project, agentLabel(row.agent, customs), rowStateText(row)].filter(Boolean).join(', '), run: () => openRow(row) })),
-    ...state.tasks.map(task => ({ id: `t${task.id}`, group: t('palette.groupTask'), label: task.title, hint: `${task.project}, ${stageLabel(task.stage)}`, run: () => openTask(task.id) })),
-    ...projects
-      .filter(p => p.cwd)
-      .map(p => ({ id: `n${p.name}`, group: t('palette.groupProject'), label: t('palette.newClaude', { name: p.name }), hint: p.cwd.replace(/^\/Users\/[^/]+/, '~'), run: () => launch(p.cwd, choices[0] ?? { kind: 'claude' }) })),
-    ...state.questions.map(q => ({
-      id: `q${q.id}`,
-      group: t('palette.groupQuestion'),
-      label: `Q${q.id} ${q.question}`,
-      hint: t(q.status === 'pending' ? 'palette.qPending' : q.status === 'held' ? 'palette.qHeld' : 'palette.qAnswered'),
-      run: () => openQuestion(q.id),
-    })),
+    { id: 'n-new', group: t('palette.groupAction'), label: t('side.new'), hint: chord('N'), run: () => setStarting({}) },
+    { id: 'n-next', group: t('palette.groupAction'), label: t('palette.next'), hint: chord('J'), disabled: wait.answers === 0 ? t('side.nothingWaits') : undefined, run: goNext },
+    ...rows.map(row => ({ id: `s${row.key}`, group: t('palette.groupSession'), label: row.title, hint: listed([rowStateText(row), row.project, rowAgent(row, customs)]), run: () => openRow(row) })),
+    ...state.questions
+      .filter(q => q.status !== 'answered')
+      .map(q => ({ id: `q${q.id}`, group: t('palette.groupQuestion'), label: q.question, hint: t(q.status === 'pending' ? 'palette.qPending' : 'palette.qHeld'), run: () => openQuestion(q.id) })),
+    ...projects.filter(p => p.cwd).map(p => ({ id: `n${p.name}`, group: t('palette.groupProject'), label: t('palette.newIn', { name: p.name }), hint: homeShort(p.cwd), run: () => setStarting({ cwd: p.cwd }) })),
     { id: 'p-home', group: t('palette.groupScreen'), label: t('rail.home'), hint: waitParts(wait), run: () => open(HOME) },
     ...nav.map(item => ({ id: `p${item.key}`, group: t('palette.groupScreen'), label: item.label, run: item.onOpen })),
-    { id: 'p-settings', group: t('palette.groupScreen'), label: t('rail.settings'), run: () => open({ kind: 'settings' }) },
     { id: 'p-keys', group: t('palette.groupScreen'), label: t('keys.title'), hint: '?', run: () => setHelp(true) },
+    ...state.tasks.map(task => ({ id: `t${task.id}`, group: t('palette.groupTask'), label: task.title, hint: `${task.project}, ${stageLabel(task.stage)}`, run: () => openTask(task.id) })),
+    ...state.questions
+      .filter(q => q.status === 'answered')
+      .map(q => ({ id: `q${q.id}`, group: t('palette.groupQuestion'), label: q.question, hint: t('palette.qAnswered'), run: () => openQuestion(q.id) })),
+    { id: 'a-folder', group: t('palette.groupAction'), label: t('palette.addFolder'), run: () => void pickProject() },
+    { id: 'a-light', group: t('palette.groupAction'), label: t(isLight(theme) ? 'top.toDark' : 'top.toLight'), run: flip },
     {
       id: 'a-archive',
       group: t('palette.groupAction'),
@@ -473,18 +607,16 @@ export function App() {
         const task = state.tasks.find(one => one.session_id === s.id && isRunning(one))
         return { id: s.id, name: s.project, label: `${s.project}${s.agent && s.agent !== 'claude' ? ` (${s.agent})` : ''}${task ? `: ${task.title}` : ''}` }
       })
-  // What waits elsewhere once the session in view has nothing to answer: the oldest question, else permission ask.
-  const nextUp = (current: SessionRow): NextUp | null => {
+  // What waits first, for the sidebar's lamp: the oldest question, else permission ask, else a
+  // terminal that asks something of its own.
+  const firstWaiting = (): { where: string; what: string } | null => {
     const sending = waitingIds()
-    const questions = queueOf(state.questions).pending.filter(q => !sending.has(q.id) && q.session_id !== current.session?.id)
-    const asks = (state.approvals ?? []).filter(a => a.status === 'pending' && a.session_id !== current.session?.id)
-    const count = questions.length + asks.length
-    const q = questions[0]
-    if (q) return { count, kind: 'question', title: q.question, where: rowOfSession(q.session_id)?.title ?? q.project, go: () => openQuestion(q.id) }
-    const a = asks[0]
-    if (!a) return null
-    const row = rowOfSession(a.session_id)
-    return { count, kind: 'approval', title: a.tool, where: row?.title ?? a.project, go: () => (row ? openRow(row) : open(HOME)) }
+    const q = queueOf(state.questions).pending.find(one => !sending.has(one.id))
+    if (q) return { where: rowOfSession(q.session_id)?.title ?? q.project, what: q.question }
+    const a = (state.approvals ?? []).find(one => one.status === 'pending')
+    if (a) return { where: rowOfSession(a.session_id)?.title ?? a.project, what: `${approvalQuestion(a.tool)} ${a.summary}` }
+    const asking = rows.find(r => r.state === 'asking')
+    return asking ? { where: asking.title, what: rowNote(asking) } : null
   }
 
   const renderPage = (page: Route) => {
@@ -497,15 +629,17 @@ export function App() {
           customs={customs}
           nodes={viewRow.task ? state.nodes.filter(n => n.task_id === viewRow.task!.id) : []}
           events={state.events}
-          tasks={logTasks}
-          agents={tags}
           reach={viewRow.session ? reachOf(viewRow.session, state.live ?? []) : 'unknown'}
           resume={viewRow.session && !viewRow.term ? resumeOf(viewRow.session.id) : undefined}
           peers={viewRow.session ? peersOf(viewRow.session.id) : []}
-          next={nextUp(viewRow)}
+          left={viewRow.term ? terminals.left[viewRow.term.id] : undefined}
           keysAnywhere={state.settings[DECISION_KEYS_KEY] === true}
           onOpenTask={openTask}
-          onCloseTerm={id => void terminals.close(id).then(() => setRoute(HOME))}
+          loop={viewRow.session ? state.loops?.[viewRow.session.id] : undefined}
+          onLoop={() => viewRow.session && setLooping({ sessionId: viewRow.session.id, cwd: viewRow.session.cwd })}
+          onRename={() => setRenaming(viewRow)}
+          onClose={() => askClose(viewRow)}
+          onLeftDone={() => viewRow.term && terminals.forget(viewRow.term.id)}
           onAnswerApproval={(a, decision, note) => void answerApproval(a, decision, note)}
         />
       )
@@ -516,10 +650,14 @@ export function App() {
           state={state}
           rows={rows}
           customs={customs}
+          start={start}
           resumeOf={resumeOf}
+          peersOf={peersOf}
           onOpenRow={openRow}
+          onCloseRow={askClose}
           onOpenQuestion={openQuestion}
-          onPickFolder={() => void pickProject()}
+          onOpenTask={openTask}
+          onOpenRecords={() => open({ kind: 'sessions' })}
           onAnswerApproval={(a, decision, note) => void answerApproval(a, decision, note)}
         />
       )
@@ -529,7 +667,6 @@ export function App() {
       return (
         <TaskView
           key={task.id}
-          onSelectNode={setPickedNode}
           task={task}
           agent={tags[task.session_id]}
           nodes={state.nodes.filter(n => n.task_id === task.id)}
@@ -539,7 +676,7 @@ export function App() {
           session={(state.live ?? []).includes(task.session_id) ? state.sessions.find(s => s.id === task.session_id) : undefined}
           resume={resumeOf(task.session_id)}
           onQuestion={openQuestion}
-          onCommand={(kind, payload) => void command(kind, payload, task.session_id)}
+          onOpenSession={rowOfSession(task.session_id) ? () => openRow(rowOfSession(task.session_id)!) : undefined}
         />
       )
     }
@@ -548,27 +685,27 @@ export function App() {
       if (!q) return null
       const task = state.tasks.find(one => one.session_id === q.session_id && one.title === q.task_title)
       return (
-        <QuestionCard
-          key={q.id}
-          q={q}
-          agent={tags[q.session_id]}
-          sessionProject={state.sessions.find(s => s.id === q.session_id)?.project ?? q.project}
-          reach={reachOfQuestion(q)}
-          resume={resumeOf(q.session_id)}
-          peers={peersOf(q.session_id)}
-          onDone={() => open(HOME)}
-          onReopen={() => openQuestion(q.id)}
-          onOpenTask={task ? () => openTask(task.id) : null}
-          keysAnywhere={state.settings[DECISION_KEYS_KEY] === true}
-        />
+        <Page title={t(q.status === 'answered' ? 'question.pageAnswered' : 'question.page')}>
+          <QuestionCard
+            key={q.id}
+            q={q}
+            from={listed([q.task_title, state.sessions.find(s => s.id === q.session_id)?.project ?? q.project, tags[q.session_id]?.label])}
+            reach={reachOfQuestion(q)}
+            resume={resumeOf(q.session_id)}
+            peers={peersOf(q.session_id)}
+            onDone={() => open(HOME)}
+            onReopen={() => openQuestion(q.id)}
+            onOpenTask={task ? () => openTask(task.id) : null}
+            keysAnywhere={state.settings[DECISION_KEYS_KEY] === true}
+          />
+        </Page>
       )
     }
-    if (page.kind === 'history') return <History questions={state.questions} onOpen={openQuestion} />
-    if (page.kind === 'archive') return <ArchivePage archived={state.archived} onRestore={id => void restore(id)} />
-    if (page.kind === 'log') return <LogPage events={state.events} tasks={logTasks} agents={tags} />
-    if (page.kind === 'sessions') return <SessionsPage running={state.live ?? []} />
+    if (page.kind === 'sessions' || page.kind === 'history' || page.kind === 'archive' || page.kind === 'log')
+      return <RecordsPage kind={page.kind} state={state} tasks={logTasks} agents={tags} onPick={kind => open({ kind })} onOpenQuestion={openQuestion} onRestore={id => void restore(id)} />
+    if (page.kind === 'routines') return <RoutinesPage routines={state.routines} runs={state.routineRuns} projects={allProjects} customs={customs} connected={connected === true} />
     if (page.kind === 'linear') return <LinearPage sessions={state.sessions} />
-    if (page.kind === 'settings') return <SettingsPage section={settingsAt} settings={state.settings} routines={state.routines} runs={state.routineRuns} projects={allProjects} />
+    if (page.kind === 'settings') return <SettingsPage section={settingsAt} settings={state.settings} theme={theme} />
     if (page.kind === 'gallery') return showDev ? <GalleryPage /> : null
     return null
   }
@@ -593,25 +730,26 @@ export function App() {
           hiddenPending={hiddenPending}
           folders={folders}
           customs={customs}
-          choices={choices}
           active={activeKey}
-          waiting={wait.total}
+          waiting={{ count: wait.answers, first: firstWaiting() }}
+          loaded={loaded}
+          connected={connected}
           nav={nav}
+          onNew={cwd => setStarting({ cwd })}
           onHome={() => open(HOME)}
           onSearch={() => setPalette(true)}
+          onNextWaiting={goNext}
           onOpenRow={openRow}
-          onLaunch={launch}
+          onRenameRow={setRenaming}
+          onCloseRow={askClose}
+          onShell={openShell}
           onAddProject={() => void pickProject()}
           update={(key, change) => void updateSetting(key, change)}
           footer={
             <StatusFooter
               state={state}
-              connected={connected === true}
-              live={live}
-              onToggleLive={toggleLive}
               onReport={() => void ask('report')}
               onOpenUpdate={() => openSettingsAt('settings-update')}
-              onSettings={() => open({ kind: 'settings' })}
             />
           }
         />
@@ -619,26 +757,21 @@ export function App() {
         <main className={`main ${sessionMode ? 'session-mode' : ''} ${route.kind === 'debug' ? 'browser-mode' : ''}`}>
           <div className="main-notices">
             {connected === true && !live && (
-              <Notice tone="warn" bar className="paused-note">
-                <span className="small">
-                  {t('app.paused')}{' '}
-                  <Button variant="link" size="sm" onClick={toggleLive}>
+              <Notice
+                tone="warn"
+                bar
+                action={
+                  <Button size="sm" onClick={toggleLive}>
                     {t('app.resumeLive')}
                   </Button>
-                </span>
+                }
+              >
+                {t('app.paused')}
               </Notice>
             )}
-            {connected === false && (
-              <Notice tone="error" bar title={t('app.disconnected')} className="disconnected">
-                <span className="small">{loaded ? t('app.disconnectedStale') : t('app.disconnectedEmpty')}</span>
-                {problem && (
-                  <span className="small block-line">
-                    {t('app.bridgeLast', { line: problem.last || '-' })}{' '}
-                    <Button variant="link" size="sm" onClick={() => void window.ide.openBridgeLog()}>
-                      {t('app.openBridgeLog')}
-                    </Button>
-                  </span>
-                )}
+            {connected === false && !(offline && route.kind === 'home') && (
+              <Notice tone="warn" bar title={t('app.disconnected')} action={problem && <ProblemLine problem={problem} />}>
+                {t(problem ? 'app.offlineLong' : loaded ? 'app.disconnectedStale' : 'app.offline')}
               </Notice>
             )}
           </div>
@@ -648,17 +781,42 @@ export function App() {
             visible={route.kind === 'debug'}
             lan={state.settings[BROWSER_LAN_KEY] === true}
             onShow={() => open({ kind: 'debug' })}
-            servers={<DebugPanel sessions={state.sessions} settings={state.settings} />}
-            direct={<DirectInput sessions={state.sessions} settings={state.settings} />}
+            servers={<DebugPanel settings={state.settings} />}
+            direct={<DirectInput sessions={state.sessions} />}
           />
           {/* Every terminal stays mounted too; the session view shows its own between its header and answers. */}
-          <TerminalStage terms={terminals.terms} shown={sessionMode && viewRow?.term ? viewRow.term.id : null} themeKey={String(state.settings.theme ?? '')} />
-          {route.kind !== 'debug' && (loaded || connected !== false) && (offline && route.kind === 'home' ? null : renderPage(sessionMode || route.kind !== 'session' ? route : HOME))}
+          <TerminalStage terms={terminals.terms} shown={sessionMode && viewRow?.term ? viewRow.term.id : null} themeKey={`${theme} ${lang}`} />
+          {route.kind !== 'debug' && (offline && route.kind === 'home' ? <OfflinePage problem={problem} /> : renderPage(sessionMode || route.kind !== 'session' ? route : HOME))}
         </main>
 
         {palette && <Palette items={paletteItems()} onClose={() => setPalette(false)} />}
+        {starting && <StartDialog {...start} folder={starting.cwd} onClose={() => setStarting(null)} />}
+        {looping && (
+          <LoopDialog
+            cwd={looping.cwd}
+            onStart={async (command, max) => {
+              const reply = await window.ide.loopStart(looping.sessionId, command, max)
+              return reply.ok ? null : (reply.error ?? '')
+            }}
+            onClose={() => setLooping(null)}
+          />
+        )}
+        {renaming && <RenameDialog name={renaming.title} onRename={name => void renameSession(renaming, name)} onClose={() => setRenaming(null)} />}
+        {closing && (
+          <CloseDialog
+            name={closing.title}
+            working={closing.state === 'working'}
+            ended={!closing.term?.alive}
+            folder={folderToAsk(closing)}
+            onClose={() => setClosing(null)}
+            onConfirm={remove => {
+              const folder = folderToAsk(closing)
+              if (closing.term) closeTerm(closing.term.id)
+              if (folder && remove !== 'no') void removeWorkFolder(folder.path, remove === 'force', toast)
+            }}
+          />
+        )}
         {help && <ShortcutHelp keysAnywhere={state.settings[DECISION_KEYS_KEY] === true} onClose={() => setHelp(false)} />}
-        {route.kind === 'task' && <PropsPanel tab={route} state={state} node={pickedNode} />}
         <Incoming
           pending={pendingAll}
           ready={loaded}

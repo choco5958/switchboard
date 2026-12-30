@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PASTE_END, PASTE_START, QUIET_MS, cleanText, cliInFront, enterAllowed, pasteModeAfter, permissionMenu, readyToType, shellInFront, typedInput, typingBlock } from './agentInput'
+import { PASTE_END, PASTE_START, QUIET_MS, cleanText, cliInFront, enterAllowed, menuAsks, pasteModeAfter, permissionMenu, readyToType, shellInFront, typedInput, typingBlock } from './agentInput'
 import { createScreen, settled } from './termScreen'
 
 const answer = '[Switchboard] Q7 답이 왔습니다.\n질문: 어디에 둘까\n고른 것: (a) 카드 안\n이 답에 따라 멈춰 있던 작업을 이어서 진행하세요.'
@@ -83,6 +83,14 @@ describe('typing an answer', () => {
     // A menu answered with "No": Ink erases its lines and draws the prompt in their place.
     const menu = 'Allow execution?\r\n● 1. Yes\r\n  2. No'
     expect(permissionMenu(await shown(`${menu}\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\r> `))).toBe(false)
+  })
+
+  it('a menu about trusting the folder is told from any other', async () => {
+    const claude = ' Accessing workspace:\r\n\r\n /w/shop\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n   1. Yes, I trust this folder\r\n ❯ 2. No, exit\r\n\r\n Enter to confirm'
+    expect(menuAsks(await shown(claude))).toBe('trust')
+    expect(menuAsks(await shown('Do you trust the files in this folder?\r\n● 1. Trust folder\r\n  2. Don\'t trust'))).toBe('trust')
+    expect(menuAsks(await shown('Allow execution of npm install?\r\n● 1. Yes, allow once\r\n  2. No'))).toBe('menu')
+    expect(menuAsks(await shown('I trust this folder is the right one.\r\n> '))).toBeNull()
   })
 
   // node-pty on Windows reports the spawn's terminal name as the process, never the CLI.

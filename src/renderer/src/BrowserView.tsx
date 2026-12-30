@@ -12,11 +12,14 @@ import {
   type Comment,
   type CommentFilter,
 } from './comments'
-import { debugStore, failureReason, sessionFor, useDebugStore, waitUntilAnswering, whereTo } from './debugStore'
-import { CaptureLimiter, makeNonce, parseMessage, pickerSource, type PickMessage } from './picker'
+import { debugStore, failureReason, sessionFor, useDebugStore, waitUntilAnswering } from './debugStore'
+import { sessionLabel } from './SessionPicker'
+import { BrowserStart, LocalPages, otherPages, useLocalPages } from './BrowserStart'
+import { CaptureLimiter, makeNonce, parseMessage, pickerLook, pickerSource, type PickMessage } from './picker'
 import { commentStatusLabel, commentStatusSlug, t, type Key } from '../../shared/i18n'
 import { composing } from './ime'
-import { Badge, Button, Card, Chip, EmptyState, IconButton, Input, Select, cx } from './ui'
+import { MAC } from './shortcuts'
+import { Badge, Button, Card, EmptyState, IconButton, Input, Segmented, cx } from './ui'
 import { consoleEntry, logText, pushEntry, type PageLogEntry } from '../../shared/pageLog'
 import { ownHost } from '../../shared/webAddress'
 import { DIALOG_GUARD_MS, FILE_NOTE, dialogNote, fileAskedScript, fillScript, isLocalUrl, navigatedTo, pointScript, refRevision, refusal, snapshotScript, snapshotText, type Snapshot } from './agentBrowser'
@@ -28,20 +31,22 @@ const SHOT_PAD = 24
 // Chromium's "aborted": a new navigation replaced the one that failed.
 const ABORTED = -3
 
-const HEADINGS: Record<CommentFilter, Key> = { 열림: 'browser.headOpen', 보냄: 'browser.headSent', 해결: 'browser.headResolved', 전체: 'browser.headAll' }
 const EMPTY: Record<Exclude<CommentFilter, '열림'>, Key> = {
   보냄: 'browser.emptySent',
   해결: 'browser.emptyResolved',
   전체: 'browser.emptyAll',
 }
 
+const FILTERS: CommentFilter[] = ['열림', '보냄', '해결', '전체']
+
 type Failure = { url: string; code: string }
 
+// The page of the last time; none ('') before a first one was opened.
 function savedUrl(): string {
   try {
-    return localStorage.getItem(URL_KEY) ?? 'http://127.0.0.1:3000/'
+    return localStorage.getItem(URL_KEY) ?? ''
   } catch {
-    return 'http://127.0.0.1:3000/'
+    return ''
   }
 }
 
@@ -96,7 +101,9 @@ export function BrowserView({
     if (visible) setStarted(true)
   }, [visible])
   const [address, setAddress] = useState(savedUrl)
-  const [src, setSrc] = useState(savedUrl)
+  const [src, setSrc] = useState(savedUrl) // '' until something is opened: no page is there yet
+  const srcRef = useRef(src)
+  srcRef.current = src
   const [page, setPage] = useState(savedUrl) // the address the page really shows
   const [title, setTitle] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -144,6 +151,10 @@ export function BrowserView({
   const run = (code: string) => {
     if (!ready.current || !view.current) return Promise.resolve(undefined)
     return view.current.run(code).catch(() => undefined)
+  }
+  const modeCode = (on: boolean) => {
+    const css = getComputedStyle(document.documentElement)
+    return `window.__claudeIde && window.__claudeIde.set(${on}, ${JSON.stringify(pickerLook(name => css.getPropertyValue(name)))})`
   }
   const marksCode = () =>
     `window.__claudeIde && window.__claudeIde.marks(${JSON.stringify(openRef.current.map((c, i) => ({ n: i + 1, selector: c.css, url: c.url })))})`
@@ -194,7 +205,7 @@ export function BrowserView({
           // A document that already has a picker keeps talking with the nonce it was given.
           if (result === 'kept' && nonce.current === next) nonce.current = previous
         })
-        .then(() => run(`window.__claudeIde && window.__claudeIde.set(${commentingRef.current})`))
+        .then(() => run(modeCode(commentingRef.current)))
         .then(() => run(marksCode()))
     }
     const onConsole: SurfaceEvents['console'] = raw => {
@@ -284,7 +295,7 @@ export function BrowserView({
   }, [surface])
 
   useEffect(() => {
-    void run(`window.__claudeIde && window.__claudeIde.set(${commenting})`)
+    void run(modeCode(commenting))
   }, [commenting])
 
   useEffect(() => {
@@ -346,6 +357,16 @@ export function BrowserView({
       return value
     }
     const act = async (action: string, args: Record<string, unknown>): Promise<{ text?: string; path?: string }> => {
+      // Nothing opened yet: the first page starts with this address.
+      if (!srcRef.current) {
+        if (action !== 'navigate') throw new Error('no page is open yet; open one with browser_navigate')
+        const first = ownHost(String(args.url ?? ''))
+        if (!local(first)) throw new Error(`only pages on ${allowed()} can be opened`)
+        loadRef.current(first)
+        for (let waited = 0; !(view.current && ready.current) && waited < 10_000; waited += 100) await settle(100)
+        await settle(300)
+        return { text: await snapshot() }
+      }
       // A browser shown for the first time just now is still loading its first page.
       for (let waited = 0; !(view.current && (ready.current || action === 'navigate')) && waited < 10_000; waited += 100) await settle(100)
       const wv = view.current
@@ -475,6 +496,8 @@ export function BrowserView({
 
   const counts = countByStatus(comments)
   const shown = filterComments(comments, filter)
+  // Under a page that did not open: what is up on this computer instead.
+  const elsewhere = otherPages(useLocalPages(visible && failure !== null), failure?.url ?? '')
 
   return (
     <div className={`browser ${visible ? '' : 'browser-hidden'}`}>
@@ -483,58 +506,58 @@ export function BrowserView({
         <IconButton icon="expand" label={t('browser.forward')} onClick={() => ready.current && view.current?.forward()} />
         <IconButton icon="reload" label={t('browser.reload')} onClick={() => ready.current && view.current?.reload()} />
         <Input
-          compact
-          mono
           className="address"
           aria-label={t('browser.address')}
           title={title || undefined}
+          placeholder={t('browser.addressExample')}
           value={address}
+          onFocus={event => event.target.select()}
           onChange={event => setAddress(event.target.value)}
-          onKeyDown={event => event.key === 'Enter' && !composing(event) && load(address)}
+          onKeyDown={event => event.key === 'Enter' && !composing(event) && address.trim() && load(address.trim())}
         />
         <Button
-          size="sm"
           className={cx('switch', commenting && 'switch-on')}
           role="switch"
           aria-checked={commenting}
           title={t('browser.commentModeTitle')}
+          disabled={!src}
           onClick={() => setCommenting(on => !on)}
         >
           <span className="switch-track">
             <span className="switch-knob" />
           </span>
-          {t('browser.commentMode')} <kbd>⌥M</kbd>
+          {t('browser.commentMode')} <kbd>{MAC ? '⌥M' : 'Alt+M'}</kbd>
         </Button>
-        <span className="browser-bar-split" />
-        <Chip on={drawer === 'comments'} aria-pressed={drawer === 'comments'} onClick={() => setDrawer(d => (d === 'comments' ? null : 'comments'))}>
+        <Button aria-pressed={drawer === 'comments'} className={cx(drawer === 'comments' && 'on')} onClick={() => setDrawer(d => (d === 'comments' ? null : 'comments'))}>
           {t('browser.drawerComments')}
           {openComments.length > 0 && <Badge shape="count" tone="warn">{openComments.length}</Badge>}
-        </Chip>
-        <Chip on={drawer === 'servers'} aria-pressed={drawer === 'servers'} onClick={() => setDrawer(d => (d === 'servers' ? null : 'servers'))}>
+        </Button>
+        <Button aria-pressed={drawer === 'servers'} className={cx(drawer === 'servers' && 'on')} onClick={() => setDrawer(d => (d === 'servers' ? null : 'servers'))}>
           {t('dev.servers')}
-        </Chip>
+        </Button>
       </div>
       <div className="browser-body">
         <div className="webview-wrap">
           {/* A failed load shows its card in the page's place; the Tauri build draws the page above
               the app, so the page is hidden while the card shows, or the card would sit under it. */}
-          {on && <PageView src={src} visible={visible && !failure} onSurface={setSurface} />}
+          {on && src && <PageView src={src} visible={visible && !failure} onSurface={setSurface} />}
+          {!src && <BrowserStart looking={visible} onOpen={load} />}
           {failure && (
-            <div className="load-failure" role="alert">
-              <Card pad="none" className="load-failure-box">
-                <h2>{t('browser.loadFailed')}</h2>
-                <p className="mono load-failure-url">{failure.url}</p>
+            <div className="browser-cover" role="alert">
+              <div className="browser-cover-box">
+                <h1>{t('browser.loadFailed')}</h1>
+                <p className="mono browser-cover-url">{failure.url}</p>
                 <p>{failureReason(failure.code)}</p>
-                <p className="quiet small mono">{failure.code}</p>
                 <div className="actions">
-                  <Button variant="primary" onClick={() => load(failure.url)}>
-                    {t('browser.retry')}
-                  </Button>
-                  {failedTarget ? (
-                    <Button disabled={starting} onClick={() => void startFailed(failedTarget)}>
+                  {failedTarget && (
+                    <Button variant="primary" disabled={starting} onClick={() => void startFailed(failedTarget)}>
                       {starting ? t('browser.starting') : t('browser.start', { name: failedTarget.name })}
                     </Button>
-                  ) : (
+                  )}
+                  <Button variant={failedTarget ? 'default' : 'primary'} onClick={() => load(failure.url)}>
+                    {t('browser.retry')}
+                  </Button>
+                  {!failedTarget && (
                     <Button
                       onClick={() => {
                         debugStore.requestTarget(failure.url)
@@ -545,94 +568,87 @@ export function BrowserView({
                     </Button>
                   )}
                 </div>
+                {elsewhere.length > 0 && (
+                  <section className="browser-pages">
+                    <h2>{t('browser.pagesUp')}</h2>
+                    <LocalPages pages={elsewhere} onOpen={load} />
+                  </section>
+                )}
                 <p className="quiet small">
-                  {failedTarget
-                    ? t('browser.targetHint', { name: failedTarget.name })
-                    : t('browser.noTargetHint')}
+                  {failedTarget ? t('browser.targetHint', { name: failedTarget.name }) : t('browser.noTargetHint')} ({failure.code})
                 </p>
-              </Card>
+              </div>
             </div>
           )}
         </div>
         {drawer && (
           <aside className="browser-drawer" aria-label={t(drawer === 'comments' ? 'browser.drawerComments' : 'dev.servers')}>
             <div className="drawer-head">
-              <h2>{drawer === 'comments' ? t(HEADINGS[filter]) : t('dev.servers')}</h2>
-              {drawer === 'comments' && (
-                <Select
-                  compact
-                  mono
-                  className="comment-filter"
-                  value={filter}
-                  title={t('browser.filterTitle')}
-                  aria-label={t('browser.filterTitle')}
-                  onChange={event => setFilter(event.target.value as CommentFilter)}
-                >
-                  {(['열림', '보냄', '해결', '전체'] as CommentFilter[]).map(f => (
-                    <option key={f} value={f}>
-                      {commentStatusLabel(f)} {counts[f]}
-                    </option>
-                  ))}
-                </Select>
-              )}
+              <h2>{t(drawer === 'comments' ? 'browser.drawerComments' : 'dev.servers')}</h2>
               <IconButton icon="close" size="sm" label={t('common.close')} onClick={() => setDrawer(null)} />
             </div>
             {drawer === 'servers' ? (
               <div className="drawer-body">{servers}</div>
             ) : (
               <>
-                <div className="drawer-body comment-panel">
-          {shown.length === 0 && (
-            <EmptyState className="small">
-              {filter !== '열림' ? t(EMPTY[filter]) : commenting ? t('browser.emptyCommenting') : t('browser.emptyOpen')}
-            </EmptyState>
-          )}
-          {shown.map(c => {
-            const n = openComments.indexOf(c)
-            return (
-              <Card key={c.id} sunk pad="sm" className="kept" data-status={commentStatusSlug(c.status)}>
-                <div className="kept-head">
-                  {n >= 0 ? (
-                    <Badge shape="count" tone="warn" className="mark-num">
-                      {n + 1}
-                    </Badge>
-                  ) : (
-                    <Badge className="kept-status">{commentStatusLabel(c.status)}</Badge>
-                  )}
-                  <span className="small quiet kept-where">{c.place || c.element}</span>
-                </div>
-                <div className="kept-text">{c.text}</div>
-                <div className="kept-meta small quiet">
-                  <span>{shortTime(c.status === '보냄' && c.sent_at ? c.sent_at : c.resolved_at ?? c.created_at)}</span>
-                  {c.status === '보냄' && c.session_id && <span>{t('browser.sentTo', { id: c.session_id.slice(0, 8) })}</span>}
-                  {c.shot && <span>{t('browser.shotAttached')}</span>}
-                </div>
-                <div className="kept-actions">
-                  {c.status !== '해결' && (
-                    <Button variant="link" size="sm" title={t('browser.resolveTitle')} onClick={() => void setStatusOf([c], '해결')}>
-                      {t('commentStatus.resolved')}
-                    </Button>
-                  )}
-                  {c.status !== '열림' && (
-                    <Button variant="link" size="sm" title={t('browser.reopenTitle')} onClick={() => void setStatusOf([c], '열림')}>
-                      {t('browser.reopen')}
-                    </Button>
-                  )}
-                  <Button variant="link" size="sm" title={t('browser.deleteTitle')} onClick={() => void remove(c)}>
-                    {t('dev.delete')}
-                  </Button>
-                </div>
-              </Card>
-            )
-          })}
-
+                <div className="drawer-body">
+                  <Segmented<CommentFilter>
+                    label={t('browser.filterTitle')}
+                    value={filter}
+                    onChange={setFilter}
+                    items={FILTERS.map(key => ({ key, label: `${commentStatusLabel(key)}${counts[key] ? ` ${counts[key]}` : ''}` }))}
+                  />
+                  {shown.length === 0 && <EmptyState>{filter !== '열림' ? t(EMPTY[filter]) : commenting ? t('browser.emptyCommenting') : t('browser.emptyOpen')}</EmptyState>}
+                  {shown.map(c => {
+                    const n = openComments.indexOf(c)
+                    const sentTo = c.status === '보냄' && c.session_id ? sessions.find(s => s.id === c.session_id) : undefined
+                    return (
+                      <Card key={c.id} sunk pad="sm" className="kept" data-status={commentStatusSlug(c.status)}>
+                        <div className="kept-head">
+                          {n >= 0 ? (
+                            <Badge shape="count" tone="warn">
+                              {n + 1}
+                            </Badge>
+                          ) : (
+                            <Badge>{commentStatusLabel(c.status)}</Badge>
+                          )}
+                          <span className="small quiet kept-where">{c.place || c.element}</span>
+                        </div>
+                        <div className="kept-text">{c.text}</div>
+                        <div className="kept-meta small quiet">
+                          <span>{shortTime(c.status === '보냄' && c.sent_at ? c.sent_at : c.resolved_at ?? c.created_at)}</span>
+                          {sentTo && <span>{t('browser.sentTo', { name: sessionLabel(sentTo) })}</span>}
+                          {c.shot && <span>{t('browser.shotAttached')}</span>}
+                        </div>
+                        <div className="kept-actions">
+                          {c.status !== '해결' && (
+                            <Button variant="link" size="sm" title={t('browser.resolveTitle')} onClick={() => void setStatusOf([c], '해결')}>
+                              {t('browser.resolve')}
+                            </Button>
+                          )}
+                          {c.status !== '열림' && (
+                            <Button variant="link" size="sm" title={t('browser.reopenTitle')} onClick={() => void setStatusOf([c], '열림')}>
+                              {t('browser.reopen')}
+                            </Button>
+                          )}
+                          <Button variant="link" size="sm" title={t('browser.deleteTitle')} onClick={() => void remove(c)}>
+                            {t('dev.delete')}
+                          </Button>
+                        </div>
+                      </Card>
+                    )
+                  })}
                 </div>
                 <div className="drawer-foot">
                   <Button variant="primary" className="wide" disabled={openComments.length === 0 || !targetId} onClick={() => void sendAll()}>
                     {t('browser.sendToClaude')}
                     {openComments.length > 0 ? ` (${openComments.length})` : ''}
                   </Button>
-                  {status && <p className="small">{status}</p>}
+                  {status && (
+                    <p className="small" role="status">
+                      {status}
+                    </p>
+                  )}
                   {direct}
                 </div>
               </>

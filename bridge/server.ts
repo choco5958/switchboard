@@ -14,10 +14,13 @@ import { dirname, join } from 'node:path'
 import { changedFiles, forkOf, patchOf, pruneStores, topOf, treeOf } from './changes.ts'
 import { debugRoutes } from './debug.ts'
 import { APP_HEADER, PROVE_PATH, SESSION_HEADER, bridgeProof, curlConfigFile, endpointFile, ideDir, usesTcp } from './endpoint.ts'
-import type { Activity } from '../src/shared/stall.ts'
+import { stalledSessions, type Activity } from '../src/shared/stall.ts'
 import { limitedUntil } from '../src/shared/limit.ts'
 import { maskSecrets } from '../src/shared/pageLog.ts'
-import { cut } from '../src/shared/text.ts'
+import { NAME_SHORT, asName, nameOfPrompt, sessionName, type SessionNames } from '../src/shared/sessionName.ts'
+import { cut, saidLine } from '../src/shared/text.ts'
+import type { Loop } from '../src/shared/types.ts'
+import { WORK_FOLDERS_KEY, homeOf, workFolders } from '../src/shared/workFolders.ts'
 import {
   CHAIN_WINDOW_MS,
   DELEGATION_MAX,
@@ -43,7 +46,7 @@ import { SLEEP_LOOK_MS, sleepClock } from './asleep.ts'
 import { TELEGRAM_API, createTelegram } from './telegram.ts'
 import { MOBILE_PORT, createMobile, type Run, type TailscaleMode } from './mobile.ts'
 import { makeVapidKeys, type PushMessage, type VapidKeys } from './push.ts'
-import { DICTS, eventKindLabel, nodeOwnerLabel, nodeStatusLabel, resolveLang, setLang, stageLabel, taskStatusLabel, tIn, type Key, type Lang, type Vars } from '../src/shared/i18n/index.ts'
+import { DICTS, agoText, approvalQuestion, eventKindLabel, labelled, lengthText, listed, nodeOwnerLabel, nodeStatusLabel, resolveLang, setLang, stageLabel, tIn, type Key, type Lang, type Vars } from '../src/shared/i18n/index.ts'
 
 export type Option = { key: string; label: string }
 
@@ -207,6 +210,10 @@ create table if not exists task_trees (
   task_id integer primary key, top text not null, base text not null, since integer not null,
   ended text, until integer
 );
+-- The folder's files when a session got its first instruction, kept the same way.
+create table if not exists session_trees (
+  session_id text primary key, top text not null, base text not null, since integer not null
+);
 create table if not exists routines (
   id integer primary key, project text not null, cwd text not null, name text not null,
   prompt text not null, schedule text not null, missed text not null default 'skip',
@@ -236,6 +243,8 @@ create table if not exists approvals (
 );
 create table if not exists telegram_approvals (approval_id integer primary key, message_id integer not null);
 create table if not exists telegram_messages (question_id integer primary key, message_id integer not null, created_at integer not null);
+-- The message that said a session finished: a reply to it is that session's next instruction.
+create table if not exists telegram_done (message_id integer primary key, session_id text not null, created_at integer not null);
 create table if not exists waits (
   id integer primary key, session_id text not null, note text not null,
   created_at integer not null, fired_at integer, closed_at integer, payload text not null default ''
@@ -384,7 +393,7 @@ export function deliveryText(q: QuestionRow, lang: Lang = 'ko', fence = newFence
 export function nodeEventText(status: string, owner: string, title: string, round: number, restarted: boolean, note = '', lang: Lang = 'ko'): string {
   const word = status === '지금' ? tIn(lang, restarted ? 'bridge.restarted' : 'eventKind.started') : nodeStatusLabel(status, lang)
   const rounds = round > 1 ? ` (${tIn(lang, 'taskView.round', { n: round })})` : ''
-  return `${word}, ${nodeOwnerLabel(owner, lang)}: ${title}${rounds}${note ? ` / ${note}` : ''}`
+  return `${labelled(listed([word, nodeOwnerLabel(owner, lang)], lang), title, lang)}${rounds}${note ? ` / ${note}` : ''}`
 }
 
 // The locale the bridge falls back to when no language is set: the system's, like the app's.
@@ -405,6 +414,8 @@ export type BridgeOptions = {
   tailscale?: string | null
   tailscaleRun?: Run
   asleep?: { check: () => number }
+  // FINISH_SETTLE_MS, for tests.
+  settleMs?: number
 }
 
 // What only the person may do, through the app: answer a permission ask, say they are away,
@@ -417,8 +428,12 @@ export function appOnly(method: string, path: string): boolean {
   if (path === '/telegram' || path.startsWith('/telegram/') || path === '/app/check') return true
   // Phones: turning them on, pairing and the view they read (bridge/mobile.ts).
   if (path === '/mobile' || path.startsWith('/mobile/')) return true
-  if (method === 'GET') return /^\/commands\/\d+$/.test(path) || /^\/tasks\/\d+\/changes$/.test(path)
+  if (method === 'GET') return /^\/commands\/\d+$/.test(path) || /^\/tasks\/\d+\/changes$/.test(path) || path === '/sessions/changes'
   return (
+    path === '/sessions/name' ||
+    path === '/sessions/resume' ||
+    path === '/sessions/loop' ||
+    path === '/sessions/topic' ||
     /^\/approvals\/\d+\/answer$/.test(path) ||
     path === '/presence' ||
     path === '/settings' ||
@@ -495,6 +510,13 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   addColumns('sessions', [['token', "text not null default ''"]])
   // What the session's client can do (ABILITIES), comma separated; '' for one from before.
   addColumns('sessions', [['abilities', "text not null default ''"]])
+  // What the session is called (src/shared/sessionName.ts), and whether its folder was kept (session_trees).
+  addColumns('sessions', [
+    ['name', "text not null default ''"],
+    ['topic', "text not null default ''"],
+    ['asked', "text not null default ''"],
+    ['tracked', 'integer not null default 0'],
+  ])
   // When a message went into its session (acknowledged or taken), until the turn it went in with
   // ends: /messages/turn-end without ids (a CLI's hooks do not know them) answers these.
   addColumns('outbox', [['turn_wait', 'integer not null default 0']])
@@ -752,6 +774,15 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   // closed, its report is old, or it says so (screen locked, idle). Telegram writes only then.
   let presence = { away: false, at: 0 }
   const away = () => watchers.size === 0 || presence.away || now() - presence.at > 90_000
+  const setting = (key: string): unknown => {
+    const row = stmt('select value from settings where key = ?').get(key) as { value: string } | undefined
+    return row ? JSON.parse(row.value) : undefined
+  }
+  // What the person calls a session on a phone or in Telegram: its name, else its project's.
+  const titleOf = (sessionId: string): string => {
+    const row = stmt('select project, name, topic, asked from sessions where id = ?').get(sessionId) as (SessionNames & { project: string }) | undefined
+    return sessionName(row) || row?.project || sessionId
+  }
   const secret = (key: string) => (db.prepare('select value from secrets where key = ?').get(key) as { value: string } | undefined)?.value ?? null
   const setSecret = (key: string, value: string | null) => {
     if (value === null) db.prepare('delete from secrets where key = ?').run(key)
@@ -780,6 +811,16 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     sentMessage: id => (db.prepare('select message_id from telegram_messages where question_id = ?').get(id) as { message_id: number } | undefined)?.message_id ?? null,
     saveMessage: (id, messageId) => db.prepare('insert or replace into telegram_messages (question_id, message_id, created_at) values (?, ?, ?)').run(id, messageId, now()),
     questionOf: messageId => (db.prepare('select question_id from telegram_messages where message_id = ?').get(messageId) as { question_id: number } | undefined)?.question_id ?? null,
+    saveDone: (messageId, sessionId) => db.prepare('insert or replace into telegram_done (message_id, session_id, created_at) values (?, ?, ?)').run(messageId, sessionId, now()),
+    doneOf: messageId => (db.prepare('select session_id from telegram_done where message_id = ?').get(messageId) as { session_id: string } | undefined)?.session_id ?? null,
+    instruct: (sessionId, text) => {
+      if (!db.prepare('select 1 from sessions where id = ?').get(sessionId)) return 'gone'
+      db.prepare("insert into outbox (session_id, kind, text, created_at, from_app) values (?, '메시지', ?, ?, 1)").run(sessionId, text, now())
+      logEvent(sessionId, '메시지', text.split('\n')[0]?.slice(0, 200) ?? '')
+      changed('outbox')
+      pushDeliveries(sessionId)
+      return liveSessions().includes(sessionId) ? 'sent' : 'later'
+    },
     pendingApprovals: () => db.prepare("select * from approvals where status = 'pending' order by id").all() as ApprovalRow[],
     approval: id => db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow | undefined,
     answerApproval: (id, decision, note) => {
@@ -847,8 +888,8 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         }
         ids.push(`m${id}`)
       }
-      const names = to.map(sessionLabel).join(', ')
-      logEvent(from, '세션메시지', `→ ${names}: ${text.split('\n')[0]?.slice(0, 160) ?? ''}`)
+      const names = listed(to.map(sessionLabel), langNow())
+      logEvent(from, '세션메시지', `→ ${labelled(names, text.split('\n')[0]?.slice(0, 160) ?? '', langNow())}`)
     })
     changed('outbox')
     for (const recipient of to) pushDeliveries(recipient)
@@ -921,6 +962,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         db.prepare("update routine_runs set status = 'sent', session_id = ?, message_id = ? where id = ?").run(sessionId, Number(row.lastInsertRowid), run.id)
         logEvent(sessionId, '예약', say('bridge.event.routineSent', { name: run.name }))
       })
+      nameFirst(sessionId, asName(run.name))
       changed('routines')
       pushDeliveries(sessionId)
     }
@@ -963,6 +1005,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         const [id] = sendPeer(d.from_session, [ready.id], d.task, null, true, `delegate:${d.id}`, d.chain)
         db.prepare("update delegations set status = 'sent', session_id = ?, message_id = ? where id = ?").run(ready.id, Number(String(id).slice(1)), d.id)
       })
+      nameFirst(ready.id, nameOfPrompt(d.task))
       logEvent(d.from_session, '세션메시지', say('bridge.event.delegated', { id: `d${d.id}`, recipient: sessionLabel(ready.id) }))
       changed('delegations')
       pushDeliveries(ready.id)
@@ -1109,6 +1152,8 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   // node; with every staged node finished it is 완료. Tasks without staged nodes keep theirs.
   const storeRoot = join(dirname(dbPath), 'changes')
   const storeOf = (kind: 'task' | 'node', id: number) => join(storeRoot, `${kind}-${id}`)
+  // A session's id is its client's word, so the folder is named by a hash of it.
+  const sessionStore = (id: string) => join(storeRoot, `session-${createHash('sha256').update(id).digest('hex').slice(0, 20)}`)
   // Keeps the folder of a task just registered, and again when the task ends; a task taken up
   // again goes on from its first start. In the background, one look at a time for each task: a
   // folder that is no repository, or a git that fails, only means there is nothing to show.
@@ -1139,6 +1184,34 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     void next.then(() => looking.get(taskId) === next && looking.delete(taskId))
   }
 
+  // Keeps the folder of a session as it is before its first turn changes anything (once: a session
+  // resumed later goes on from there). In the background, like keepFolder.
+  const lookingAt = new Map<string, Promise<void>>()
+  const keepSession = (sessionId: string): void => {
+    if (lookingAt.has(sessionId) || stmt('select 1 from session_trees where session_id = ?').get(sessionId)) return
+    const look = async () => {
+      const cwd = (stmt('select cwd from sessions where id = ?').get(sessionId) as { cwd: string } | undefined)?.cwd
+      const at = now()
+      const top = cwd && existsSync(cwd) ? await topOf(cwd) : null
+      const base = top && (await treeOf(top, sessionStore(sessionId)))
+      if (!base || shuttingDown) return
+      db.prepare('insert or ignore into session_trees (session_id, top, base, since) values (?, ?, ?, ?)').run(sessionId, top, base, at)
+      db.prepare('update sessions set tracked = 1 where id = ?').run(sessionId)
+      changed('sessions')
+    }
+    const next = look().catch(() => undefined)
+    lookingAt.set(sessionId, next)
+    void next.then(() => lookingAt.delete(sessionId))
+  }
+  // What a session is called until the person or its CLI names it (src/shared/sessionName.ts). A
+  // first word too short to tell sessions apart gives way to a longer one.
+  const nameFirst = (sessionId: string, asked: string): void => {
+    const row = stmt('select asked from sessions where id = ?').get(sessionId) as { asked: string } | undefined
+    if (!row || !asked || (row.asked && (row.asked.length >= NAME_SHORT || asked.length <= row.asked.length))) return
+    db.prepare('update sessions set asked = ? where id = ?').run(asked, sessionId)
+    changed('sessions')
+  }
+
   const syncStage = (taskId: number) => {
     const rows = db.prepare('select stage, status from nodes where task_id = ? and stage is not null').all(taskId) as {
       stage: string
@@ -1161,6 +1234,98 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   // What each session's turn is doing, from the mod's hooks (POST /sessions/activity). Kept in
   // memory: after a restart nothing counts as stalled until the session reports again.
   const activity = new Map<string, Activity>()
+  // The newest name of each app terminal's conversation: a resumed one has it before its session registers.
+  const topics = new Map<string, string>()
+
+  // A turn that ended with nothing left for the person to answer: the session is done, and says so
+  // in the app, on the phones and in Telegram, with the first part of its last answer. Until it works
+  // again; in memory, as activity is.
+  const finished = new Map<string, { at: number; said: string; stopped?: boolean }>()
+  // Sessions kept at a command until it passes; the app runs it (src/main/untilPass.ts) and says how it goes.
+  const loops = new Map<string, Loop>()
+  // How each session's last turn ended, from its activity report or its turn's end, whichever says it.
+  const endings = new Map<string, { said: string; aborted: boolean; failed: boolean }>()
+  // Sessions whose turn carried another session's request, a scheduled prompt or a shell's: its
+  // answer goes there, not to the person.
+  const lent = new Set<string>()
+  const settling = new Map<string, ReturnType<typeof setTimeout>>()
+  // The turn may go on by itself (a queued message, an answer), and a question found in the answer
+  // takes a moment (the mod's findAsked): a session is done once it stayed idle this long.
+  const FINISH_SETTLE_MS = options.settleMs ?? 8000
+  const SAID_MAX = 4000
+
+  const endTurn = (sessionId: string, said: string, aborted: boolean, failed = false) => endings.set(sessionId, { said: cut(said.trim(), SAID_MAX), aborted, failed })
+
+  const settle = (sessionId: string) => {
+    clearTimeout(settling.get(sessionId))
+    const timer = setTimeout(
+      guarded('finish', () => {
+        settling.delete(sessionId)
+        finish(sessionId)
+      }),
+      FINISH_SETTLE_MS,
+    )
+    timer.unref()
+    settling.set(sessionId, timer)
+  }
+
+  const unfinish = (sessionId: string) => {
+    clearTimeout(settling.get(sessionId))
+    settling.delete(sessionId)
+    if (finished.delete(sessionId)) changed('finished')
+  }
+
+  // A session its usage limit cut off goes on by itself once the limit lifts: a message that waits as
+  // any other does until then (pushDeliveries). Not by itself for a limit that lifts days from now:
+  // the person says so then (POST /sessions/resume).
+  const GO_ON = '이어하기'
+  const goesOn = (sessionId: string) => stmt('select 1 from outbox where session_id = ? and kind = ? and delivered = 0 limit 1').get(sessionId, GO_ON) !== undefined
+  const goOn = (sessionId: string) => {
+    if (goesOn(sessionId)) return
+    db.prepare('insert into outbox (session_id, kind, text, created_at, from_app) values (?, ?, ?, ?, 1)').run(sessionId, GO_ON, say('limit.goOn'), now())
+    changed('outbox')
+    pushDeliveries(sessionId)
+  }
+  // Kept as delivered, so a mod that has it already and only now says so changes nothing.
+  const dropGoOn = (sessionId: string) => {
+    if (stmt('update outbox set delivered = 1 where session_id = ? and kind = ? and delivered = 0').run(sessionId, GO_ON).changes > 0) changed('outbox')
+  }
+  const goOnAtReset = (sessionId: string) => {
+    const row = stmt('select usage, last_seen from sessions where id = ?').get(sessionId) as { usage: string; last_seen: number } | undefined
+    const until = row ? limitedUntil(row.usage, row.last_seen, now()) : null
+    if (until === null || until - now() > DAY || setting('resumeLimited') === false || goesOn(sessionId)) return
+    goOn(sessionId)
+    if (away()) void notifyPhones({ title: say('notice.stopped', { session: titleOf(sessionId) }), body: say('limit.willGoOn'), tag: `s${sessionId}`, tab: 'sessions' })
+  }
+
+  // Not done: one that was stopped, that waits for an answer, whose subagents still run in the
+  // background, or that only met its usage limit.
+  const finish = (sessionId: string) => {
+    const last = activity.get(sessionId)
+    const end = endings.get(sessionId)
+    if (shuttingDown || last?.state !== 'idle' || end?.aborted || lent.has(sessionId)) return
+    if (limitedSession(sessionId)) {
+      // Cut off in the middle by the limit, not an answer that happened to use the last of it.
+      if (end?.failed || !end?.said) goOnAtReset(sessionId)
+      return
+    }
+    if (stmt("select 1 from questions where session_id = ? and status = 'pending' limit 1").get(sessionId)) return
+    if (stmt("select 1 from approvals where session_id = ? and status = 'pending' limit 1").get(sessionId)) return
+    if (stmt("select 1 from agents where session_id = ? and status = 'running' and updated_at >= ? limit 1").get(sessionId, last.since - 10_000)) return
+    const loop = loops.get(sessionId)
+    // The app runs the command and gives the session its failure, or says it is over (POST /sessions/loop).
+    if (loop?.state === 'working') return watchers.forEach(res => sseSend(res, 'change', { type: 'loop-check', sessionId }))
+    if (loop?.state !== 'checking') announce(sessionId, end?.said ?? '')
+  }
+
+  const announce = (sessionId: string, said: string, stopped = false) => {
+    finished.set(sessionId, { at: now(), said, ...(stopped ? { stopped } : {}) })
+    changed('finished')
+    if (!away() || setting('notifyDone') === false) return
+    const title = say(stopped ? 'notice.stopped' : 'notice.done', { session: titleOf(sessionId) })
+    void notifyPhones({ title, body: saidLine(maskSecrets(said)), tag: `s${sessionId}`, tab: 'sessions' })
+    telegram.finished(sessionId, title, said)
+  }
 
   // Sessions whose delivery stream is open: the mod's, or the app's for a CLI in its terminal.
   const liveSessions = () => [...deliveryWatchers].filter(([, set]) => set.size > 0).map(([id]) => id)
@@ -1206,7 +1371,11 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   const forgetGone = (at = now()) => {
     for (const [id, since] of offlineSince) if (at - since >= OFFLINE_NOTE_MS) offlineSince.delete(id)
     const live = liveSessions()
-    for (const [id, a] of activity) if (!live.includes(id) && at - a.at >= DAY) activity.delete(id)
+    for (const [id, a] of activity) {
+      if (live.includes(id) || at - a.at < DAY) continue
+      for (const kept of [activity, finished, endings, loops]) kept.delete(id)
+      lent.delete(id)
+    }
   }
 
   // Retention. Questions are history and stay. Delivered messages, done commands and
@@ -1249,6 +1418,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
        and id not in (select wait_id from outbox where wait_id is not null and delivered = 0)`,
     ).run(old)
     db.prepare("delete from telegram_messages where created_at < ? and question_id not in (select id from questions where status in ('pending', 'held'))").run(old)
+    db.prepare('delete from telegram_done where created_at < ?').run(at - 7 * DAY)
     // A session gone for KEEP_MS that nothing still waits on or for. The newest session of each
     // project stays: the app takes the project's folder from it (src/shared/projects.ts).
     db.prepare(
@@ -1261,6 +1431,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
        and not exists (select 1 from routine_runs r where r.session_id = sessions.id and r.status in ('waiting', 'sent'))
        and exists (select 1 from sessions newer where newer.project = sessions.project and newer.last_seen > sessions.last_seen)`,
     ).run(old, live)
+    db.prepare('delete from session_trees where session_id not in (select id from sessions)').run()
     pruneStores(storeRoot, 30, at)
     // The WAL folds back into the database and shrinks (journal_size_limit).
     db.exec('pragma wal_checkpoint(TRUNCATE);')
@@ -1331,6 +1502,10 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       'select id, from_session, agent, project, cwd, status, session_id, failure, created_at from (select * from delegations order by id desc limit 50) order by id',
     ).all(),
     activity: Object.fromEntries(activity),
+    // What a session said is its transcript, which only the person reads (appOnly).
+    finished: full ? Object.fromEntries(finished) : {},
+    loops: Object.fromEntries(loops),
+    goesOn: (stmt('select distinct session_id from outbox where kind = ? and delivered = 0').all(GO_ON) as { session_id: string }[]).map(r => r.session_id),
     // Every running task, however many: the limit only trims waiting ones.
     tasks: stmt(
       `select * from tasks where status != '보관' and (status = '하는 중'
@@ -1403,23 +1578,31 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         resolve({ status: 400, json: { error: message } })
       })
     })
-  // What a phone shows: what waits for the person, the tasks and the sessions, with labels in the app's language.
+  // How a session is for someone away from the desk: the app's four words (sessions.ts, Sidebar.tsx)
+  // from what the bridge knows, and a line on it.
+  const phoneSession = (s: SessionNames & { id: string; project: string; usage: string; last_seen: number }, live: string[], asks: Set<string>, nowDoing: Map<string, string>) => {
+    const at = now()
+    const turn = activity.get(s.id)
+    const end = finished.get(s.id)
+    const until = limitedUntil(s.usage, s.last_seen, at)
+    const row = (state: string, word: string, note = '') => ({ id: s.id, name: titleOf(s.id), project: s.project, live: live.includes(s.id), state, word, note, said: end && !end.stopped ? maskSecrets(end.said) : '' })
+    if (asks.has(s.id)) return row('ask', say('row.answer'))
+    if (!live.includes(s.id)) return row('ended', say('row.ended'))
+    if (turn?.state === 'working' && turn.waiting) return row('ask', say('row.answer'), say('row.askingNote'))
+    if (until !== null) return row('stopped', say('row.stopped'), say(goesOn(s.id) ? 'limit.willGoOn' : 'row.limitedNote'))
+    if (stalledSessions(Object.fromEntries(activity), live, at).includes(s.id)) return row('stopped', say('row.stopped'), say('row.stalledNote'))
+    if (turn?.state === 'working') return row('working', say('row.workingFor', { time: lengthText(at - turn.since, langNow()) }), nowDoing.get(s.id) ?? '')
+    if (end) return row(end.stopped ? 'stopped' : 'done', end.stopped ? say('row.stopped') : say('home.doneAt', { ago: agoText(at - end.at, langNow()) }), end.stopped ? end.said : '')
+    return row('idle', '')
+  }
+  // What a phone shows: what waits for the person, and the sessions of the last day, in the app's language.
   const phoneView = () => {
-    const lang = langNow()
     const live = liveSessions()
-    // Live sessions and running tasks first, so a cap of 60 never leaves one of them out.
-    const sessions = (
-      db
-        .prepare('select * from sessions order by (id in (select value from json_each(?))) desc, last_seen desc limit 60')
-        .all(JSON.stringify(live)) as { id: string; project: string; cwd: string; last_seen: number }[]
-    )
-      .map(s => ({ id: s.id, label: sessionLabel(s.id), project: s.project, cwd: s.cwd, live: live.includes(s.id), lastSeen: s.last_seen }))
-      .sort((a, b) => Number(b.live) - Number(a.live))
-    const questions = (db.prepare("select * from questions where status in ('pending', 'held') order by id").all() as QuestionRow[]).map(q => ({
+    const questions = (db.prepare("select * from questions where status in ('pending', 'held') order by status = 'held', id").all() as QuestionRow[]).map(q => ({
       id: q.id,
       sessionId: q.session_id,
+      name: titleOf(q.session_id),
       project: q.project,
-      task: q.task_title,
       question: q.question,
       body: q.body,
       options: JSON.parse(q.options) as Option[],
@@ -1431,26 +1614,23 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     const approvals = (db.prepare("select * from approvals where status = 'pending' order by id").all() as ApprovalRow[]).map(a => ({
       id: a.id,
       sessionId: a.session_id,
+      name: titleOf(a.session_id),
       project: a.project,
-      tool: a.tool,
+      ask: approvalQuestion(a.tool, langNow()),
       summary: a.summary,
       reason: a.reason,
       cwd: a.cwd,
       createdAt: a.created_at,
     }))
-    const tasks = (db.prepare("select * from tasks where status != '보관' order by (status = '하는 중') desc, updated_at desc limit 60").all() as { id: number; session_id: string; project: string; title: string; stage: string; status: string; now: string; updated_at: number }[]).map(t => ({
-      id: t.id,
-      sessionId: t.session_id,
-      project: t.project,
-      title: t.title,
-      stage: stageLabel(t.stage, lang),
-      status: taskStatusLabel(t.status, lang),
-      running: t.status === '하는 중',
-      now: t.now,
-      live: live.includes(t.session_id),
-      updatedAt: t.updated_at,
-    }))
-    return { lang, now: now(), questions, approvals, tasks, sessions }
+    const asks = new Set([...questions.filter(q => !q.held), ...approvals].map(one => one.sessionId))
+    const nowDoing = new Map((db.prepare("select session_id, now from tasks where status = '하는 중' order by updated_at").all() as { session_id: string; now: string }[]).map(t => [t.session_id, t.now]))
+    // Live ones first, so the cap never leaves one of them out.
+    const sessions = (
+      db
+        .prepare('select id, project, name, topic, asked, usage, last_seen from sessions where last_seen > ? or id in (select value from json_each(?)) order by (id in (select value from json_each(?))) desc, last_seen desc limit 60')
+        .all(now() - DAY, JSON.stringify(live), JSON.stringify(live)) as (SessionNames & { id: string; project: string; usage: string; last_seen: number })[]
+    ).map(s => phoneSession(s, live, asks, nowDoing))
+    return { lang: langNow(), now: now(), questions, approvals, sessions }
   }
   // The bridge's VAPID key pair for Web Push (push.ts), made once and kept with the other secrets.
   const vapid = (): VapidKeys => {
@@ -1490,7 +1670,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
     const what = `${questions.join(',')}|${approvals.join(',')}`
     if (questions.length + approvals.length === 0 || what === lastAway) return
     lastAway = what
-    await notifyPhones({ title: say('mobile.push.waiting', { questions: questions.length, approvals: approvals.length }), body: '', tag: 'waiting', tab: questions.length > 0 ? 'decisions' : 'approvals' })
+    await notifyPhones({ title: say('mobile.push.waiting', { questions: questions.length, approvals: approvals.length }), body: '', tag: 'waiting', tab: 'answer' })
   }
   if (mobileSetting().enabled) void mobile.start(mobileSetting().port, mobileSetting().lan, mobileSetting().tailscale)
 
@@ -1547,8 +1727,10 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       watchers.add(res)
       req.on('close', () => {
         watchers.delete(res)
-        // The app closed: the person is away from it, and what waits goes to Telegram.
+        // The app closed: the person is away from it, and what waits goes to Telegram. Its loops
+        // ended with it; one that only lost this stream tells them again (untilPass.ts).
         if (watchers.size === 0) {
+          loops.clear()
           telegram.away()
           void phonesAway().catch(() => undefined)
         }
@@ -1586,7 +1768,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       changed('approvals')
       telegram.approvalPosted(db.prepare('select * from approvals where id = ?').get(id) as ApprovalRow)
       // The tool and the project only: what would run stays off the lock screen.
-      if (away()) void notifyPhones({ title: say('mobile.push.approval', { tool, project: projectOf(sessionId) }), body: '', tag: `a${id}`, tab: 'approvals' })
+      if (away()) void notifyPhones({ title: say('notice.approval', { session: titleOf(sessionId) }), body: tool, tag: `a${id}`, tab: 'answer' })
       return send(res, 200, { id })
     }
     const approvalOne = path.match(/^\/approvals\/(\d+)(\/answer|\/abandon)?$/)
@@ -1784,10 +1966,12 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       // session whose client lost its token (`claude --resume` days later) still comes back.
       const rebind = !!known && !asSession(id) && body.token === true && !liveSessions().includes(id)
       if (known && !asSession(id) && !rebind) return notYours(id)
-      const taken = db.prepare('select project, cwd from sessions where id != ?').all(id) as { project: string; cwd: string }[]
+      // A session in a work folder of its own belongs to the project that folder was made from.
+      const apart = workFolders(setting(WORK_FOLDERS_KEY))
+      const taken = (db.prepare('select project, cwd from sessions where id != ?').all(id) as { project: string; cwd: string }[]).map(s => ({ ...s, cwd: homeOf(apart, s.cwd) }))
       // A session registers again on every reconnect: it keeps the name it got first,
       // and its agent and terminal unless it names them again.
-      const project = str(body.project) || known?.project || projectName(cwd, taken) || id
+      const project = str(body.project) || known?.project || projectName(homeOf(apart, cwd), taken) || id
       // `token: true`: the client keeps a token and sends it (SESSION_HEADER). It is made once, with
       // the row, and handed over this once: a session someone registered first without one (an
       // older mod) stays without one, so no other caller can bind it to a token of its own.
@@ -1800,7 +1984,11 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
            agent = coalesce(nullif(?, ''), sessions.agent), terminal = coalesce(nullif(?, ''), sessions.terminal),
            token = case when ? then excluded.token else sessions.token end, abilities = coalesce(?, sessions.abilities)`,
       ).run(id, project, cwd, now(), now(), agent, terminal, token ? tokenHash(token) : '', abilities, agent, terminal, rebind ? 1 : 0, abilities)
+      const topic = terminal ? topics.get(terminal) : undefined
+      if (topic) db.prepare('update sessions set topic = ? where id = ?').run(topic, id)
       changed('sessions')
+      // One whose CLI does not tell of its prompts (/sessions/prompt) keeps its folder from here on.
+      if (!known && terminal && abilities !== null && !abilities.split(',').includes('activity')) keepSession(id)
       return send(res, 200, token ? { id, project, token } : { id, project })
     }
 
@@ -1837,7 +2025,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
           if (typeof body[field] === 'string') db.prepare(`update tasks set ${field} = ? where id = ?`).run(body[field], saved.id)
         }
         if (str(body.status) === '보관') db.prepare('update tasks set archived_at = coalesce(archived_at, ?) where id = ?').run(t, saved.id)
-        logEvent(sessionId, '작업', `${title}: ${[stage && stageLabel(stage, langNow()), str(body.now)].filter(Boolean).join(', ') || say('bridge.event.updated')}`, title)
+        logEvent(sessionId, '작업', labelled(title, listed([stage && stageLabel(stage, langNow()), str(body.now)], langNow()) || say('bridge.event.updated'), langNow()), title)
         return db.prepare('select * from tasks where session_id = ? and title = ?').get(sessionId, title)
       }) as { id: number }
       changed('tasks')
@@ -1868,6 +2056,25 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         return send(res, 200, { top, base, now: latest, since: kept?.since ?? null, until: kept?.until ?? null, files: await changedFiles(top, store, base, latest) })
       } catch {
         // The store was cleared, or the repository lost what it held then.
+        return none()
+      }
+    }
+
+    // The code that changed in a session's folder since its first instruction, in the same form.
+    if (method === 'GET' && path === '/sessions/changes') {
+      const query = (name: string) => url.searchParams.get(name) ?? ''
+      const id = query('session')
+      await lookingAt.get(id)
+      const kept = stmt('select * from session_trees where session_id = ?').get(id) as { top: string; base: string; since: number } | undefined
+      const none = () => send(res, 404, { error: say('bridge.noChanges') })
+      if (!kept || !existsSync(kept.top)) return none()
+      const store = sessionStore(id)
+      try {
+        if (query('path')) return send(res, 200, await patchOf(kept.top, store, query('base'), query('now'), query('path'), query('from')))
+        const latest = await treeOf(kept.top, store)
+        if (!latest) return none()
+        return send(res, 200, { top: kept.top, base: kept.base, now: latest, since: kept.since, until: null, files: await changedFiles(kept.top, store, kept.base, latest) })
+      } catch {
         return none()
       }
     }
@@ -1912,8 +2119,10 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       logEvent(sessionId, '결정 대기', `Q${id} ${question}`, taskTitle)
       changed('questions')
       const posted = db.prepare('select * from questions where id = ?').get(id) as QuestionRow
+      // A question found in the answer comes a little after the turn's end: the session waits, it is not done.
+      unfinish(sessionId)
       telegram.posted(posted)
-      if (away()) void notifyPhones({ title: say('mobile.push.question', { project: posted.project }), body: cut(maskSecrets(posted.question), 160), tag: `q${id}`, tab: 'decisions' })
+      if (away()) void notifyPhones({ title: say('notice.question', { session: titleOf(sessionId) }), body: cut(maskSecrets(posted.question), 160), tag: `q${id}`, tab: 'answer' })
       return send(res, 200, { id })
     }
 
@@ -2061,7 +2270,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         )
       }
       syncStage(taskId)
-      logEvent(sessionId, '계획', say('bridge.event.plan', { n: nodes.length, titles: nodes.map(n => str(n.title)).join(', ') }).slice(0, 500), taskTitle)
+      logEvent(sessionId, '계획', say('bridge.event.plan', { n: nodes.length, titles: listed(nodes.map(n => str(n.title)), langNow()) }).slice(0, 500), taskTitle)
       changed('nodes')
       return send(res, 200, { taskId, count: nodes.length })
     }
@@ -2501,9 +2710,12 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
         ? body.ids.map(id => Number(str(id).replace(/^m/, ''))).filter(Boolean)
         : (db.prepare('select id from outbox where session_id = ? and turn_wait > 0 and turn_wait <= ? order by id').all(sessionId, since) as { id: number }[]).map(r => r.id)
       for (const id of ids) stmt('update outbox set turn_wait = 0 where id = ? and session_id = ?').run(id, sessionId)
+      // An error the session told of with its idle state stays known.
+      endTurn(sessionId, answerText, aborted, endings.get(sessionId)?.failed)
       let relayed = 0
       for (const id of ids) {
         const row = db.prepare('select * from outbox where id = ? and session_id = ?').get(id, sessionId) as OutboxRow | undefined
+        if (row && (row.routine_run || row.from_session || row.expects_reply)) lent.add(sessionId)
         if (row?.routine_run) {
           finishRun(row.routine_run, answerText, aborted)
           continue
@@ -2673,9 +2885,87 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       if (!sessionId || (state !== 'working' && state !== 'idle')) return send(res, 400, { error: say('bridge.noSession') })
       if (!asSession(sessionId)) return notYours(sessionId)
       const openTools = Math.max(0, Math.floor(Number(body.openTools) || 0))
+      const waiting = state === 'working' && (body.waiting === 'permission' || body.waiting === 'input') ? body.waiting : undefined
       const before = activity.get(sessionId)
-      activity.set(sessionId, { state, openTools, at: now() })
-      if (!before || before.state !== state || (before.openTools > 0) !== (openTools > 0)) changed('activity')
+      const at = now()
+      // Idle from the start is no turn that ended.
+      const since = before?.state === state ? before.since : state === 'working' || before ? at : 0
+      activity.set(sessionId, { state, openTools, at, since, ...(waiting ? { waiting } : {}) })
+      if (state === 'idle' && typeof body.said === 'string') endTurn(sessionId, body.said, body.aborted === true, body.failed === true)
+      if (state === 'working' && before?.state !== 'working') {
+        endings.delete(sessionId)
+        dropGoOn(sessionId)
+        // A loop that is over is no news any more once the session goes on.
+        if (['passed', 'gaveUp'].includes(loops.get(sessionId)?.state ?? '')) loops.delete(sessionId)
+        lent.delete(sessionId)
+        unfinish(sessionId)
+      } else if (state === 'idle' && before?.state === 'working') settle(sessionId)
+      if (!before || before.state !== state || (before.openTools > 0) !== (openTools > 0) || before.waiting !== waiting) changed('activity')
+      return send(res, 200, { ok: true })
+    }
+
+    // The person gave the session an instruction (the mod's prompt.submit, or a CLI's hooks): its
+    // first line names the session, and the folder is kept as it is before the work starts.
+    if (method === 'POST' && path === '/sessions/prompt') {
+      const body = await readJson(req)
+      const sessionId = str(body.sessionId)
+      if (!sessionId) return send(res, 400, { error: say('bridge.noSession') })
+      if (!asSession(sessionId)) return notYours(sessionId)
+      // What the app typed in (an answer, another session's request) is not the person's instruction.
+      const typed = stmt('select 1 from outbox where session_id = ? and turn_wait > 0 and answered = 0 limit 1').get(sessionId)
+      if (!typed) nameFirst(sessionId, nameOfPrompt(str(body.text).slice(0, 4000)))
+      keepSession(sessionId)
+      return send(res, 200, { ok: true })
+    }
+
+    // How a session's loop goes, from the app that runs its command; null: the person ended it.
+    if (method === 'POST' && path === '/sessions/loop') {
+      const body = await readJson(req)
+      const sessionId = str(body.sessionId)
+      if (!stmt('select 1 from sessions where id = ?').get(sessionId)) return send(res, 404, { error: say('bridge.noSessionFound', { id: sessionId }) })
+      const loop = body.loop as Loop | null
+      if (loop) loops.set(sessionId, loop)
+      else loops.delete(sessionId)
+      changed('loops')
+      if (loop?.state === 'passed') announce(sessionId, say('loop.passed', { command: loop.command }))
+      if (loop?.state === 'gaveUp') announce(sessionId, say(`loop.gaveUp.${loop.why ?? 'max'}`, { command: loop.command, n: loop.tries }), true)
+      return send(res, 200, { ok: true })
+    }
+
+    // Whether a session at its usage limit goes on by itself once the limit lifts.
+    if (method === 'POST' && path === '/sessions/resume') {
+      const body = await readJson(req)
+      const sessionId = str(body.sessionId)
+      if (!stmt('select 1 from sessions where id = ?').get(sessionId)) return send(res, 404, { error: say('bridge.noSessionFound', { id: sessionId }) })
+      if (body.on === true) goOn(sessionId)
+      else dropGoOn(sessionId)
+      return send(res, 200, { on: goesOn(sessionId) })
+    }
+
+    // The person's own name for a session; '' goes back to the ones it gets by itself.
+    if (method === 'POST' && path === '/sessions/name') {
+      const body = await readJson(req)
+      const result = db.prepare('update sessions set name = ? where id = ?').run(asName(str(body.name)), str(body.sessionId))
+      if (result.changes === 0) return send(res, 404, { error: say('bridge.noSessionFound', { id: str(body.sessionId) }) })
+      changed('sessions')
+      return send(res, 200, { ok: true })
+    }
+
+    // What the CLI in an app terminal calls its conversation (src/main/terminals.ts), for the
+    // session that runs there now.
+    if (method === 'POST' && path === '/sessions/topic') {
+      const body = await readJson(req)
+      const terminal = str(body.terminal)
+      const topic = asName(str(body.topic))
+      if (terminal && topic) {
+        topics.delete(terminal)
+        topics.set(terminal, topic)
+        if (topics.size > 200) topics.delete(topics.keys().next().value!)
+        const result = db
+          .prepare('update sessions set topic = ? where topic != ? and id = (select id from sessions where terminal = ? order by last_seen desc limit 1)')
+          .run(topic, topic, terminal)
+        if (result.changes > 0) changed('sessions')
+      }
       return send(res, 200, { ok: true })
     }
 

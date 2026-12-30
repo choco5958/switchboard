@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AccountRow, AgentDetect } from '../../../shared/types'
 import { accountSpec } from '../../../shared/accounts'
 import { agentOf } from '../../../shared/agents'
-import { agentTone, useToast } from '../parts'
-import { Badge, Button, Dialog, Input, SettingGroup, SettingRow } from '../ui'
-import { LOCALE_TAG, getLang, t } from '../../../shared/i18n'
+import { useToast } from '../parts'
+import { Badge, Button, Confirm, Input, SettingGroup, SettingRow, cx } from '../ui'
+import { getLang, listed, LOCALE_TAG, t } from '../../../shared/i18n'
 
 const POLL_MS = 5_000
 
@@ -21,7 +21,7 @@ export function usageText(usage: Account['usage']): string {
   const pct = (value?: number) => (value === undefined ? '-' : `${Math.round(value)}%`)
   const windows = usage.five === undefined && usage.week === undefined ? '' : t('accounts.usage', { five: pct(usage.five), week: pct(usage.week) })
   const spend = usage.spend === undefined ? '' : t('accounts.usageSpend', { spend: pct(usage.spend) })
-  return [windows, spend].filter(Boolean).join(', ')
+  return listed([windows, spend])
 }
 
 // The settings section of the accounts of each installed agent CLI (src/main/accounts.ts), as Orca
@@ -35,7 +35,6 @@ export function AccountsSection() {
   const [ccr, setCcr] = useState(false)
   const [renaming, setRenaming] = useState<{ agent: string; id: number; name: string } | null>(null)
   const [removing, setRemoving] = useState<{ agent: string; account: Account } | null>(null)
-  const cancel = useRef<HTMLButtonElement>(null)
 
   const load = () => void window.ide.accountsList().then(setRows, () => setRows([]))
   useEffect(() => {
@@ -63,38 +62,27 @@ export function AccountsSection() {
     load()
   }
 
-  const remove = async () => {
-    if (!removing) return
-    await window.ide.accountsRemove(removing.agent, removing.account.id)
-    setRemoving(null)
+  const remove = async (one: { agent: string; account: Account }) => {
+    await window.ide.accountsRemove(one.agent, one.account.id)
     load()
   }
 
-  if (rows === null) return <p className="quiet small">{t('common.loading')}</p>
+  if (rows === null) return <p className="quiet">{t('common.loading')}</p>
   const shown = rows.filter(row => found === null || !!found.found[agentOf(row.agent)?.bin ?? row.agent])
   if (shown.length === 0) return <SettingGroup><SettingRow title={t('accounts.none')} /></SettingGroup>
 
   return (
     <>
       {removing && (
-        <Dialog label={t('accounts.removeTitle')} onClose={() => setRemoving(null)} initial={cancel} className="risky-confirm">
-          <h2>{t('accounts.removeTitle')}</h2>
-          <div className="risky-body">
-            <p>
-              {agentOf(removing.agent)?.label ?? removing.agent}: {accountLabel(removing.account)}
-              {removing.account.email && <span className="mono-inline quiet"> {removing.account.email}</span>}
-            </p>
-            <p className="quiet small">{t('accounts.removeNote')}</p>
-          </div>
-          <div className="actions risky-actions">
-            <Button ref={cancel} onClick={() => setRemoving(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="danger" onClick={() => void remove()}>
-              {t('accounts.remove')}
-            </Button>
-          </div>
-        </Dialog>
+        <Confirm title={t('accounts.removeTitle')} action={t('accounts.remove')} onConfirm={() => void remove(removing)} onClose={() => setRemoving(null)}>
+          <p>
+            <b>
+              {agentOf(removing.agent)?.label ?? removing.agent}, {accountLabel(removing.account)}
+            </b>
+            {removing.account.email && <span className="quiet block-line">{removing.account.email}</span>}
+          </p>
+          <p>{t('accounts.removeNote')}</p>
+        </Confirm>
       )}
       {shown.map(row => {
         const label = agentOf(row.agent)?.label ?? row.agent
@@ -106,8 +94,8 @@ export function AccountsSection() {
           )
         const moves = !!accountSpec(row.agent)?.limit || row.agent === 'claude' || row.agent === 'codex'
         return (
-          <SettingGroup key={row.agent} title={<Badge tone={agentTone(row.agent)} className="agent-badge">{label}</Badge>}>
-            <p className="setting-hint account-group-hint">{moves ? t('accounts.groupHint') : t('accounts.groupHintNoMove', { agent: label })}</p>
+          <SettingGroup key={row.agent} title={label}>
+            {!moves && <p className="setting-hint account-group-hint">{t('accounts.groupHintNoMove')}</p>}
             <ul className="account-rows" role="radiogroup" aria-label={t('accounts.title')}>
               {row.accounts.map(account => {
                 const active = account.id === row.active
@@ -116,7 +104,7 @@ export function AccountsSection() {
                 const usage = usageText(account.usage)
                 const sameAs = row.accounts.find(other => other.id === account.sameAs)
                 return (
-                  <li key={account.id} className={`account-row ${active ? 'active' : ''} ${held ? 'held' : ''}`}>
+                  <li key={account.id} className={cx('account-row', active && 'active')}>
                     <button type="button" role="radio" aria-checked={active} className="account-pick" onClick={() => void select(row.agent, account.id)}>
                       <span className="account-line">
                         <span className="account-name">{accountLabel(account)}</span>
@@ -142,7 +130,7 @@ export function AccountsSection() {
                         )}
                       </span>
                       <span className="account-detail small quiet">
-                        {[account.email, account.id === 1 ? t('accounts.defaultDetail') : '', usage].filter(Boolean).join(', ')}
+                        {listed([account.email, account.id === 1 ? t('accounts.defaultDetail') : '', usage])}
                         {sameAs && <span className="account-same">{t('accounts.sameLoginDetail')}</span>}
                       </span>
                     </button>

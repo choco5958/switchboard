@@ -1,12 +1,11 @@
-import { createContext, useCallback, useContext, useRef, useState } from 'react'
-import type { Approval, BridgeState, Question, Session, Task } from '../../shared/types'
-import { taskStateLabel, taskState } from '../../shared/projects'
-import { eventKindLabel, eventKindSlug, stageLabel, t } from '../../shared/i18n'
-import { STAGES, ago, clock, optionsOf, stripTaskPrefix, taskOfEvent, type Attention } from './model'
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import type { Approval, BridgeState, Session, Task, TermInfo } from '../../shared/types'
+import { sessionName } from '../../shared/sessionName'
+import { approvalQuestion, eventKindLabel, eventKindSlug, listed, t } from '../../shared/i18n'
+import { ago, clock, eventText, taskOfEvent } from './model'
 import type { AgentTag } from '../../shared/agents'
-import { Icon } from './Icons'
 import { composing } from './ime'
-import { Badge, Button, Card, EmptyState, IconButton, Input, VisuallyHidden, cx, surfaceClass, type Tone } from './ui'
+import { Button, EmptyState, IconButton, Input } from './ui'
 
 // Enter or Space on a focused row or box that is not a button runs what a click runs.
 // Keys pressed on a control inside it (a close button) are left to that control.
@@ -18,161 +17,11 @@ export function onPress(run: () => void): (event: React.KeyboardEvent) => void {
   }
 }
 
-// Six task colors, cycled by task number (the round badge in the task list).
-export function taskColor(task: Pick<Task, 'number'>): string {
-  return `var(--task-${((task.number || 1) - 1) % 6})`
-}
-
-export function NumberBadge({ task, title }: { task: Pick<Task, 'number'>; title?: string }) {
-  const color = taskColor(task)
-  return (
-    <Badge shape="count" tone="accent" className="num-badge" style={{ background: color, borderColor: color }} title={title}>
-      {task.number}
-    </Badge>
-  )
-}
-
-// The colour of an agent's badge: Claude in the accent, the two best known others in their own.
-export function agentTone(kind: string): Tone {
-  return kind === 'claude' ? 'accent' : kind === 'codex' ? 'good' : kind === 'gemini' ? 'warn' : 'neutral'
-}
-
-// Which agent CLI a session runs in (Claude, Codex, Gemini, ...). Shown only once a
-// session of another agent than Claude Code exists.
-export function AgentBadge({ tag }: { tag: AgentTag | undefined }) {
-  if (!tag) return null
-  return (
-    <Badge tone={agentTone(tag.kind)} className="agent-badge" title={t('agents.badgeTitle', { label: tag.label })}>
-      {tag.label}
-    </Badge>
-  )
-}
-
-export function QueueItem({ q, active, gone, onClick }: { q: Question; active: boolean; gone?: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={cx('row queue-item', active && 'on')} aria-current={active ? 'true' : undefined} onClick={onClick}>
-      <span className="qid">Q{q.id}</span> <span className="tag">[{q.task_title || q.project}]</span>
-      {gone && (
-        <Badge className="gone-mark" title={t('question.goneTitle')}>
-          {t('question.gone')}
-        </Badge>
-      )}
-      <span className="qtext">{q.question}</span>
-      <span className="quiet small">{ago(q.created_at)}</span>
-    </button>
-  )
-}
-
-export function TaskItem({
-  task,
-  active,
-  openQuestions,
-  nodeCount,
-  agent,
-  attention = null,
-  project,
-  onClick,
-}: {
-  task: Task
-  active: boolean
-  openQuestions: number
-  nodeCount: number
-  agent?: AgentTag
-  attention?: Attention | null // why it needs the person now (model.ts attentionOf)
-  project?: string // shown in the waiting group, where tasks of every project mix
-  onClick: () => void
-}) {
-  const at = STAGES.indexOf(task.stage)
-  const state = taskState(task)
-  return (
-    <button
-      type="button"
-      className={surfaceClass({ pad: 'sm', sunk: true, interactive: true, on: active }, 'task')}
-      aria-current={active ? 'true' : undefined}
-      onClick={onClick}
-    >
-      <div className="task-title">
-        <span className={`status status-${state}`}>{taskStateLabel(state)}</span> <NumberBadge task={task} />{' '}
-        {task.title} <AgentBadge tag={agent} />
-        {project && <span className="quiet small"> {project}</span>}
-      </div>
-      {task.now && <div className="quiet small">{t('task.now', { now: task.now })}</div>}
-      <ol className="stages">
-        {STAGES.map((stage, i) => (
-          <li key={stage} className={i < at ? 'done' : i === at ? 'now' : ''}>
-            {i < at && <Icon name="check" size="sm" />}
-            {stageLabel(stage)}
-            {i < at && <VisuallyHidden>{`, ${t('taskState.done')}`}</VisuallyHidden>}
-          </li>
-        ))}
-      </ol>
-      <div className="task-tags">
-        {attention === 'stalled' && (
-          <Badge tone="warn" title={t('task.stalledTitle')}>
-            {t('task.stalled')}
-          </Badge>
-        )}
-        {attention === 'limited' && (
-          <Badge tone="warn" title={t('task.limitedTitle')}>
-            {t('task.limited')}
-          </Badge>
-        )}
-        {attention === 'offline' && <Badge title={t('task.offlineTitle')}>{t('question.gone')}</Badge>}
-        {openQuestions > 0 && <Badge tone="warn">{t('task.openQuestions', { n: openQuestions })}</Badge>}
-        {task.restored_at && Date.now() - task.restored_at < 24 * 3600_000 && <Badge tone="accent">{t('task.restoredTag')}</Badge>}
-        {nodeCount === 0 && <Badge title={t('task.noPlanTitle')}>{t('task.noPlan')}</Badge>}
-      </div>
-    </button>
-  )
-}
-
-export function History({ questions, onOpen }: { questions: Question[]; onOpen: (id: number) => void }) {
-  const answered = questions.filter(q => q.status === 'answered')
-  return (
-    <div className="card wide">
-      <h1>{t('rail.history')}</h1>
-      <p className="quiet small">{t('history.recent')}</p>
-      {answered.length === 0 ? (
-        <EmptyState>{t('history.empty')}</EmptyState>
-      ) : (
-        <table className="history">
-          <thead>
-            <tr>
-              <th>{t('history.colId')}</th>
-              <th>{t('history.colTask')}</th>
-              <th>{t('history.colQuestion')}</th>
-              <th>{t('history.colAnswer')}</th>
-              <th>{t('history.colAnsweredAt')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {answered.map(q => {
-              const label = optionsOf(q).find(o => o.key === q.choice)?.label
-              return (
-                <tr key={q.id} onClick={() => onOpen(q.id)} onKeyDown={onPress(() => onOpen(q.id))} tabIndex={0} className="clickable">
-                  <td>Q{q.id}</td>
-                  <td>{q.task_title || q.project}</td>
-                  <td>{q.question}</td>
-                  <td>
-                    {q.choice ? `(${q.choice}) ${label ?? ''}` : t('history.memo')}
-                    {q.memo && <div className="quiet small">{q.memo}</div>}
-                  </td>
-                  <td>{q.answered_at ? clock(q.answered_at) : ''}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      )}
-    </div>
-  )
-}
-
-// One line per event. The task shows as its number badge (title in the tooltip) when
-// the tasks are known; the long bracketed title is left for lines without a task.
+// What happened, one line each: when, what kind of thing and what about it. With `tasks`, a list of
+// many sessions' lines, each says the task it was for (or the project) and the agent too.
 export function LogLines({
   events,
-  tasks = [],
+  tasks,
   empty,
   agents = {},
 }: {
@@ -181,25 +30,23 @@ export function LogLines({
   empty?: string
   agents?: Record<string, AgentTag> // session id to its agent badge
 }) {
-  if (events.length === 0 && empty) return <EmptyState className="log-empty">{empty}</EmptyState>
+  if (events.length === 0 && empty) return <EmptyState>{empty}</EmptyState>
   return (
-    <>
+    <ul className="log-lines">
       {events.map(e => {
-        const task = taskOfEvent(tasks, e)
+        const about = tasks ? listed([taskOfEvent(tasks, e)?.title || e.task_title || e.project, agents[e.session_id]?.label]) : ''
         return (
-          <div key={e.id} className="log" data-kind={eventKindSlug(e.kind)}>
-            <span className="quiet">{clock(e.ts)}</span>{' '}
-            {agents[e.session_id] && (
-              <>
-                <AgentBadge tag={agents[e.session_id]} />{' '}
-              </>
-            )}
-            {task ? <NumberBadge task={task} title={task.title} /> : <span className="tag">[{e.task_title || e.project}]</span>}{' '}
-            <span className="kind">{eventKindLabel(e.kind)}</span> {stripTaskPrefix(e.text)}
-          </div>
+          <li key={e.id} className="log-line" data-kind={eventKindSlug(e.kind)}>
+            <span className="log-time">{clock(e.ts)}</span>
+            <span className="log-kind">{eventKindLabel(e.kind)}</span>
+            <span className="log-text">
+              {eventText(e.text)}
+              {about && <span className="log-about">{about}</span>}
+            </span>
+          </li>
         )
       })}
-    </>
+    </ul>
   )
 }
 
@@ -255,7 +102,7 @@ export function Toast({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (
               {item.action.label}
             </Button>
           )}
-          <IconButton icon="close" size="sm" label={t('common.close')} className="toast-close" onClick={() => onDismiss(item.id)} />
+          <IconButton icon="close" size="sm" label={t('common.close')} onClick={() => onDismiss(item.id)} />
         </div>
       ))}
     </div>
@@ -263,66 +110,136 @@ export function Toast({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (
 }
 
 // A permission ask that came while the person was away (mod tool.check). Allow and deny answer
-// it here; 'in the terminal' hands it back to Claude Code's own dialog.
-// `note`: what the person writes with a deny; the session reads it as the reason.
-export function ApprovalItem({ a, onAnswer }: { a: Approval; onAnswer: (decision: 'allow' | 'deny' | 'terminal', note?: string) => void }) {
+// it here; 'in the terminal' hands it back to the CLI's own dialog. A deny may say why: the
+// session reads it as the reason and looks for another way.
+export function ApprovalItem({
+  a,
+  from,
+  onAnswer,
+  onOpenSession,
+}: {
+  a: Approval
+  from?: ReactNode // which session asks; left out where the screen says so already
+  onAnswer: (decision: 'allow' | 'deny' | 'terminal', note?: string) => void
+  onOpenSession?: () => void
+}) {
   const [note, setNote] = useState('')
+  const [noting, setNoting] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const question = approvalQuestion(a.tool)
   const deny = () => onAnswer('deny', note.trim() || undefined)
   return (
-    <Card pad="sm" tone="warn" className="approval-item">
-      <div>
-        <span className="qid">A{a.id}</span> <span className="tag">[{a.project}]</span> <strong>{a.tool}</strong>
-        <span className="quiet small"> {ago(a.created_at)}</span>
-      </div>
-      <pre className="approval-summary" title={a.summary}>
+    <article className="ask" aria-label={`${question} ${a.summary}`}>
+      <header className="ask-head">
+        <span className="state-dot" data-state="approval" aria-hidden="true" />
+        <b className="ask-kind">{t('row.approval')}</b>
+        {from && <span className="ask-from">{from}</span>}
+        <span className="ask-age quiet" title={clock(a.created_at)}>
+          {ago(a.created_at)}
+        </span>
+        <span className="spacer" />
+        {onOpenSession && (
+          <Button variant="ghost" size="sm" onClick={onOpenSession}>
+            {t('home.openSession')}
+          </Button>
+        )}
+      </header>
+      <h2 className="ask-title">{question}</h2>
+      <pre className="ask-command" title={a.cwd ? t('approval.cwd', { cwd: a.cwd }) : undefined}>
         {a.summary}
       </pre>
-      {a.reason && <div className="small">{t('approval.reason', { reason: a.reason })}</div>}
-      {a.cwd && <div className="quiet small">{t('approval.cwd', { cwd: a.cwd })}</div>}
-      <Input
-        compact
-        className="approval-note"
-        value={note}
-        maxLength={2000}
-        placeholder={t('approval.notePlaceholder')}
-        aria-label={t('approval.notePlaceholder')}
-        onChange={e => setNote(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !composing(e) && note.trim()) {
-            e.preventDefault()
-            deny()
-          }
-        }}
-      />
-      <div className="actions approval-actions">
-        <Button variant="primary" size="sm" onClick={() => onAnswer('allow')}>
+      {a.reason && <p className="ask-note">{a.reason}</p>}
+      {noting && (
+        <Input
+          ref={field}
+          className="ask-reason"
+          value={note}
+          maxLength={2000}
+          autoFocus
+          placeholder={t('approval.notePlaceholder')}
+          aria-label={t('approval.notePlaceholder')}
+          onChange={e => setNote(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !composing(e)) {
+              e.preventDefault()
+              deny()
+            }
+          }}
+        />
+      )}
+      <div className="ask-actions">
+        <Button variant="primary" onClick={() => onAnswer('allow')}>
           {t('approval.allow')}
         </Button>
-        <Button size="sm" onClick={deny}>
-          {t('approval.deny')}
-        </Button>
-        <Button variant="link" size="sm" title={t('approval.terminalTitle')} onClick={() => onAnswer('terminal')}>
+        <Button onClick={deny}>{t(noting ? 'approval.denyWith' : 'approval.deny')}</Button>
+        {!noting && (
+          <Button variant="ghost" onClick={() => setNoting(true)}>
+            {t('approval.denyWhy')}
+          </Button>
+        )}
+        <span className="spacer" />
+        <Button variant="ghost" title={t('approval.terminalTitle')} onClick={() => onAnswer('terminal')}>
           {t('approval.terminal')}
         </Button>
       </div>
-    </Card>
+    </article>
   )
 }
 
-// Opens a Claude terminal in the dock that resumes a session whose terminal is gone (Dock.tsx);
-// detail: { cwd, session }.
+// Whether an agent may work in this folder: every CLI asks it on its terminal the first time it opens
+// in one. Answered here with a button (src/main/trustAnswer.ts); not trusting it closes the session.
+export function TrustAsk({ term, from, onOpenSession, onClose }: { term: TermInfo; from?: ReactNode; onOpenSession?: () => void; onClose?: () => void }) {
+  const toast = useToast()
+  const [sent, setSent] = useState(false)
+  const trust = async () => {
+    setSent(true)
+    if (await window.ide.termTrust(term.id)) return
+    setSent(false)
+    toast(t('trust.byHand'), 'bad')
+    onOpenSession?.()
+  }
+  return (
+    <article className="ask" aria-label={t('trust.title')}>
+      <header className="ask-head">
+        <span className="state-dot" data-state="asking" aria-hidden="true" />
+        <b className="ask-kind">{t('row.question')}</b>
+        {from && <span className="ask-from">{from}</span>}
+        <span className="spacer" />
+        {onOpenSession && (
+          <Button variant="ghost" size="sm" onClick={onOpenSession}>
+            {t('home.openSession')}
+          </Button>
+        )}
+      </header>
+      <h2 className="ask-title">{t('trust.title')}</h2>
+      <pre className="ask-command">{term.cwd}</pre>
+      <p className="ask-note">{t('trust.what')}</p>
+      <div className="ask-actions">
+        <Button variant="primary" disabled={sent} onClick={() => void trust()}>
+          {t('trust.yes')}
+        </Button>
+        {onClose && <Button onClick={onClose}>{t('trust.no')}</Button>}
+      </div>
+    </article>
+  )
+}
+
+// Opens a terminal that goes on with a session whose terminal is gone (Dock.tsx);
+// detail: { cwd, session, agent?, title? }.
 export const RESUME_SESSION = 'switchboard:resume-session'
+export const resumeSession = (detail: { cwd: string; session: string; agent?: string; title?: string }) =>
+  window.dispatchEvent(new CustomEvent(RESUME_SESSION, { detail }))
 
 // For a gone Claude Code session (model.ts resumable): opens it again with `claude --resume`
 // in its folder, so the work goes on and the answers kept for it go in.
-export function ResumeButton({ session }: { session: Session }) {
+export function ResumeButton({ session, primary }: { session: Session; primary?: boolean }) {
   return (
     <Button
       size="sm"
+      variant={primary ? 'primary' : 'default'}
       title={t('session.resumeTitle')}
-      onClick={() => window.dispatchEvent(new CustomEvent(RESUME_SESSION, { detail: { cwd: session.cwd, session: session.id } }))}
+      onClick={() => resumeSession({ cwd: session.cwd, session: session.id, title: sessionName(session) })}
     >
-      <Icon name="dock" size="sm" />
       {t('session.resume')}
     </Button>
   )

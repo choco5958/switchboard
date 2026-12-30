@@ -9,6 +9,11 @@ export type Activity = {
   state: 'working' | 'idle'
   openTools: number
   at: number // the last hook event the bridge heard of, ms
+  // When this state began: the turn's start while working, its end once it is over. 0: no turn has
+  // ended since the bridge started, so the session has nothing new to show.
+  since: number
+  // The CLI's own prompt in its terminal waits for the person, for a permission or anything else.
+  waiting?: 'permission' | 'input'
 }
 
 export function stalledSessions(

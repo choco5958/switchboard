@@ -1,16 +1,14 @@
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Question, Session } from '../../shared/types'
 import { renderMarkdown } from './markdown'
-import { clock, keyAction, keyWorks, optionKeys, optionsOf, type Reach } from './model'
-import { AgentBadge, ResumeButton, useToast } from './parts'
+import { ago, clock, keyAction, optionKeys, optionsOf, type Reach } from './model'
+import { ResumeButton, useToast } from './parts'
 import { draftOf, isWaiting, subscribe, takeBack } from './outbox'
 import { sendAnswer } from './answer'
-import type { AgentTag } from '../../shared/agents'
 import { t } from '../../shared/i18n'
-import { tx } from './tx'
 import { composing } from './ime'
 import { Icon } from './Icons'
-import { Badge, Button, Notice, Select, TextArea, surfaceClass } from './ui'
+import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, MenuTitle, Notice, TextArea, cx } from './ui'
 
 const HOLD_AGAIN_MS = 2000
 
@@ -18,58 +16,102 @@ const HOLD_AGAIN_MS = 2000
 // not only while the decision card holds focus.
 export const DECISION_KEYS_KEY = 'decisionKeysAnywhere'
 
+// The answers offered, each a button that answers with it. The recommended one says so and why.
+export function AskOptions({ q, picked = '', sending = false, disabled = false, onPick }: { q: Question; picked?: string; sending?: boolean; disabled?: boolean; onPick: (key: string) => void }) {
+  const options = optionsOf(q)
+  const keys = optionKeys(options)
+  if (options.length === 0) return null
+  return (
+    <ul className="ask-options">
+      {options.map(o => {
+        const recommended = o.key === q.recommend
+        return (
+          <li key={o.key}>
+            <button
+              type="button"
+              className={cx('ask-option', recommended && 'recommended', picked === o.key && 'picked')}
+              aria-keyshortcuts={(keys.get(o.key) ?? []).join(' ') || undefined}
+              disabled={sending || disabled}
+              onClick={() => onPick(o.key)}
+            >
+              <kbd>{keys.get(o.key)?.[0] ?? o.key}</kbd>
+              <span className="ask-text">
+                <span>{o.label}</span>
+                {recommended && q.reason && <span className="ask-why">{q.reason}</span>}
+              </span>
+              {recommended && (
+                <Badge tone="accent" fill="soft">
+                  {t('question.recommended')}
+                </Badge>
+              )}
+              {picked === o.key && (sending ? <Icon name="check" size="sm" /> : <kbd>Enter</kbd>)}
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+// A decision question and its answer, the same on home, under a session's terminal and on its own:
+// a press on an option answers with it, and the answer waits a few seconds for Undo (answer.ts).
+// A note goes with the option pressed after it, or on its own. By the keyboard an option is picked
+// first and Enter sends it, as a stray letter must not answer.
 export function QuestionCard({
   q,
-  agent,
-  sessionProject,
+  from,
+  place = 'page',
   reach = 'unknown',
   resume,
   peers = [],
   onDone,
   onReopen,
   onOpenTask,
+  onOpenSession,
   keysAnywhere = false,
-  docked = false,
 }: {
   q: Question
-  agent?: AgentTag // the agent CLI that asked, once other agents than Claude are around
-  sessionProject: string
+  from?: ReactNode // which session asks; left out where the screen says so already
+  place?: 'home' | 'session' | 'page'
   reach?: Reach // whether the session can take the answer now
   resume?: Session // the gone session, when the app can open it again (model.ts resumable)
   peers?: { id: string; name: string; label: string }[] // connected sessions other than the asker, to hand the question to
-  onDone: () => void
+  onDone?: () => void
   onReopen?: () => void // opens this question again (after Undo)
-  onOpenTask: (() => void) | null
+  onOpenTask?: (() => void) | null
+  onOpenSession?: () => void
   keysAnywhere?: boolean // settings: DECISION_KEYS_KEY
-  docked?: boolean // under a session's terminal (SessionView): its header already says where it came from
 }) {
   const options = optionsOf(q)
-  const keys = optionKeys(options)
   const toast = useToast()
   // An answer taken back with Undo comes back here as it was.
   const [choice, setChoice] = useState<string>(() => draftOf(q.id)?.choice ?? '')
   const [memo, setMemo] = useState(() => draftOf(q.id)?.memo ?? '')
+  const [noting, setNoting] = useState(() => !!draftOf(q.id)?.memo || options.length === 0)
   // Answered here a moment ago and not gone yet (outbox.ts): no second answer meanwhile.
   const sending = useSyncExternalStore(subscribe, () => isWaiting(q.id))
   const [error, setError] = useState('')
-  // The h key holds only when pressed twice: one stray h (typed where the person thought a
-  // terminal had focus) only says what the next one would do.
+  // The h key puts a question off only when pressed twice: one stray h (typed where the person
+  // thought a terminal had focus) only says what the next one would do.
   const [holdArmed, setHoldArmed] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [menu, setMenu] = useState(false)
   const memoBox = useRef<HTMLTextAreaElement>(null)
-  const card = useRef<HTMLDivElement>(null)
+  const card = useRef<HTMLElement>(null)
+  const more = useRef<HTMLSpanElement>(null)
   const isOpen = q.status !== 'answered'
-  const [forwardTo, setForwardTo] = useState('')
   const forwardedTo = q.forwarded_to ? (peers.find(p => p.id === q.forwarded_to)?.name ?? q.forwarded_to) : ''
   const chosen = options.find(o => o.key === q.choice)
+  const recommended = options.find(o => o.key === q.recommend)
 
   // The answer waits SEND_DELAY_MS in the app (outbox.ts) while the toast offers Undo; the next
   // question opens at once. Once it has gone the toast says so, or says why it could not.
   const submit = (picked: string, note: string) => {
     if (!picked && !note.trim()) return setError(t('question.needChoice'))
     setError('')
+    setChoice(picked)
     sendAnswer(q.id, picked, note, toast, onReopen)
-    onDone()
+    onDone?.()
   }
 
   // Opened again while its answer still waits: Undo here too, and the card takes the answer back.
@@ -78,16 +120,15 @@ export function QuestionCard({
     if (!draft) return
     setChoice(draft.choice)
     setMemo(draft.memo)
+    setNoting(draft.memo !== '')
   }
 
   // Another session answers in the person's place; its reply becomes this question's answer.
-  const forward = async () => {
-    if (!forwardTo) return
+  const forward = async (to: string) => {
     setBusy(true)
-    const reply = await window.ide.forward(q.id, forwardTo)
+    const reply = await window.ide.forward(q.id, to)
     setBusy(false)
-    if (!reply.ok) return setError(String(reply.json.error ?? t('question.forwardFailed')))
-    setForwardTo('')
+    if (!reply.ok) setError(String(reply.json.error ?? t('question.forwardFailed')))
   }
 
   // The hint goes once its two seconds are over.
@@ -100,25 +141,29 @@ export function QuestionCard({
   const hold = async () => {
     const reply = await window.ide.hold(q.id)
     if (!reply.ok) return setError(String(reply.json.error ?? t('question.holdFailed')))
-    onDone()
+    onDone?.()
+  }
+  const note = () => {
+    setNoting(true)
+    requestAnimationFrame(() => memoBox.current?.focus())
   }
 
   // The card takes focus when it opens, so the next question is answerable without clicking it
-  // first. Its single-letter keys work while focus is in the card (a click anywhere on it puts it
-  // there), not while typing in a field; a key typed into the terminal or another pane stays
-  // there (WCAG 2.1.4). The setting lets them work from anywhere in the window, as before.
+  // first (not on home, where several show at once). Its single-letter keys work while focus is in
+  // the card (a click anywhere on it puts it there), not while typing in a field; a key typed into
+  // the terminal or another pane stays there (WCAG 2.1.4). The setting lets them work from anywhere
+  // in the window.
   useEffect(() => {
-    if (!card.current?.contains(document.activeElement)) card.current?.focus({ preventScroll: true })
-  }, [q.id])
+    if (place !== 'home' && !card.current?.contains(document.activeElement)) card.current?.focus({ preventScroll: true })
+  }, [q.id, place])
   const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined)
   onKey.current = event => {
     const target = event.target as HTMLElement | null
-    if (!keysAnywhere && !(target && card.current?.contains(target))) return
+    if (!(keysAnywhere && place !== 'home') && !(target && card.current?.contains(target))) return
     const typing = target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT' || target?.tagName === 'SELECT'
     // Enter or Space on a focused button, link, tab or menu entry presses that control, not Send.
-    // The card's own option buttons are the exception: pick one with the mouse, then Enter sends it.
     const control = target?.closest?.('button, a[href], [role="tab"], [role="menuitem"], [role="button"]')
-    const pressing = (event.key === 'Enter' || event.key === ' ') && !!control && !control.classList.contains('option')
+    const pressing = (event.key === 'Enter' || event.key === ' ') && !!control
     if (event.defaultPrevented || pressing) return
     if (!isOpen || busy || sending || typing || composing(event) || event.metaKey || event.ctrlKey || event.altKey) return
     const action = keyAction(event.key, options, event.repeat)
@@ -132,7 +177,7 @@ export function QuestionCard({
         void hold()
       } else setHoldArmed(Date.now())
     }
-    if (action.type === 'memo') memoBox.current?.focus()
+    if (action.type === 'memo') note()
   }
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKey.current(event)
@@ -145,194 +190,118 @@ export function QuestionCard({
       event.preventDefault()
       if (!sending) submit(choice, memo)
     }
-    if (event.key === 'Escape') memoBox.current?.blur()
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      if (!memo.trim()) setNoting(false)
+      card.current?.focus()
+    }
   }
 
-
-  // The keys that really work on this card: each option's own key first, then the numbers.
-  const ownKeys = new Set(options.map(o => o.key))
-  const pickKeys = options.flatMap(o => keys.get(o.key) ?? []).sort((a, b) => Number(!ownKeys.has(a)) - Number(!ownKeys.has(b)))
-  const recommended = options.find(o => o.key === q.recommend)
-
+  const hasMenu = isOpen && (peers.length > 0 || !!onOpenTask)
   return (
-    <div className={docked ? 'card decision-card docked' : 'card decision-card'} ref={card} tabIndex={-1} aria-label={`Q${q.id} ${q.question}`}>
-      <div className="card-head">
-        <span className="qid">Q{q.id}</span>
-        <span className="tag">[{q.task_title || q.project}]</span>
+    <article className="ask" data-place={place} ref={card} tabIndex={-1} aria-label={q.question}>
+      <header className="ask-head">
+        <span className="state-dot" data-state={isOpen ? 'question' : 'idle'} aria-hidden="true" />
+        <b className="ask-kind">{t(q.status === 'held' ? 'question.held' : isOpen ? 'row.question' : 'question.answered')}</b>
+        {from && <span className="ask-from">{from}</span>}
+        <span className="ask-age quiet" title={clock(q.created_at)}>
+          {ago(q.created_at)}
+        </span>
         <span className="spacer" />
-        {reach === 'gone' && (isOpen || !q.delivered) && (
-          <Badge shape="pill" title={t('question.goneTitle')}>
-            {t('question.gone')}
-          </Badge>
+        {resume && (isOpen || !q.delivered) && <ResumeButton session={resume} />}
+        {onOpenSession && (
+          <Button variant="ghost" size="sm" onClick={onOpenSession}>
+            {t('home.openSession')}
+          </Button>
         )}
-        {resume && !docked && (isOpen || !q.delivered) && <ResumeButton session={resume} />}
-        <Badge shape="pill" tone={q.status === 'pending' ? 'warn' : q.status === 'held' ? 'neutral' : 'good'}>
-          {t(q.status === 'pending' ? 'palette.qPending' : q.status === 'held' ? 'palette.qHeld' : 'palette.qAnswered')}
-        </Badge>
-      </div>
-      <h1>{q.question}</h1>
-      {q.found === 1 && <p className="quiet small">{t('question.found')}</p>}
-      {q.task_title && !docked && <p className="quiet small">{t('question.task', { task: q.task_title })}</p>}
-      {/* renderMarkdown escapes every character of the body before adding its own few tags. */}
-      {q.body && <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(q.body) }} />}
-
-      {/* A reason for a key that is not among the options still shows, on its own line. */}
-      {q.reason && !recommended && (
-        <p className="md-rec">
-          <Icon name="expand" size="sm" />
-          <span>
-            ({q.recommend}). {q.reason}
+        {hasMenu && (
+          <span ref={more}>
+            <IconButton icon="more" size="sm" label={t('question.more')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(on => !on)} />
+            {menu && (
+              <Menu label={t('question.more')} within={more} end onClose={() => setMenu(false)}>
+                {onOpenTask && <MenuItem onSelect={onOpenTask}>{t('session.openTask')}</MenuItem>}
+                {onOpenTask && peers.length > 0 && <MenuSeparator />}
+                {peers.length > 0 && <MenuTitle>{t('question.forwardPick')}</MenuTitle>}
+                {peers.map(p => (
+                  <MenuItem key={p.id} disabled={busy || sending} onSelect={() => void forward(p.id)}>
+                    {p.label}
+                  </MenuItem>
+                ))}
+              </Menu>
+            )}
           </span>
-        </p>
-      )}
-
-      {/* Only once answered: before that the options below are where the answer goes. */}
-      {!isOpen && (
-        <>
-          <h3 className="q-section">{t('history.colAnswer')}</h3>
-          <ul className="q-list answered">
-            <li>{t('question.picked', { value: q.choice ? `(${q.choice}) ${chosen?.label ?? ''}` : t('question.memoOnly') })}</li>
-            <li>
-              {t('question.how', { value: q.memo || t('question.noMemo') })}{' '}
-              {q.delivered ? t('question.delivered') : reach === 'gone' ? t('question.notDeliveredGone') : t('question.notDelivered')}
-            </li>
-            <li>{t('question.answeredAt', { time: q.answered_at ? clock(q.answered_at) : '-' })}</li>
-          </ul>
-        </>
-      )}
-
-      {/* The options, once: each row shows the keys that pick it, the recommended mark and why. */}
-      <ul className="options">
-        {options.map(o => {
-          const picked = isOpen ? choice === o.key : q.choice === o.key
-          return (
-            <li key={o.key}>
-              <button type="button" className={surfaceClass({ on: picked }, 'option')} aria-pressed={picked} disabled={!isOpen || sending} onClick={() => setChoice(o.key)}>
-                {isOpen && (
-                  <span className="option-keys">
-                    {(keys.get(o.key) ?? []).map(k => (
-                      <kbd key={k}>{k}</kbd>
-                    ))}
-                  </span>
-                )}
-                <span className="option-text">
-                  <span>{o.label}</span>
-                  {o === recommended && q.reason && <span className="option-note quiet small">{q.reason}</span>}
-                </span>
-                {o === recommended && (
-                  <Badge tone="good" fill="solid" className="recommend">
-                    {t('question.recommended')}
-                  </Badge>
-                )}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+        )}
+      </header>
+      <h2 className="ask-title">{q.question}</h2>
+      {q.found === 1 && <p className="ask-note quiet">{t('question.found')}</p>}
+      {/* renderMarkdown escapes every character of the body before adding its own few tags. */}
+      {q.body && <div className="ask-body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(q.body) }} />}
+      {/* A reason for a key that is not among the options still shows, on its own line. */}
+      {q.reason && !recommended && <p className="ask-note">{q.reason}</p>}
 
       {isOpen ? (
         <>
-          {sending && (
-            <Notice
-              tone="info"
-              className="q-sending"
-              action={
-                <Button size="sm" onClick={undoHere}>
-                  {t('common.undo')}
-                </Button>
-              }
-            >
-              {t('question.queued')}
-            </Notice>
-          )}
-          <TextArea
-            ref={memoBox}
-            className="memo"
-            aria-label={t('question.memoLabel')}
-            placeholder={t('question.memoPlaceholder')}
-            value={memo}
-            disabled={sending}
-            onChange={event => setMemo(event.target.value)}
-            onKeyDown={onMemoKey}
-          />
-          {error && (
-            <Notice tone="error" className="mt-sm">
-              {error}
-            </Notice>
-          )}
-          {holdArmed > 0 && Date.now() - holdArmed < HOLD_AGAIN_MS && <p className="quiet small">{t('question.holdAgain')}</p>}
-          {forwardedTo && <p className="quiet small">{t('question.forwarded', { session: forwardedTo })}</p>}
-          <div className="actions">
-            <Button variant="primary" disabled={busy || sending || !choice} onClick={() => submit(choice, memo)}>
-              {choice ? t('question.sendChoice', { key: choice }) : t('question.pickFirst')}
-            </Button>
-            <Button disabled={busy || sending || !memo.trim()} onClick={() => submit('', memo)}>
-              {t('question.sendMemo')}
-            </Button>
-            {q.status === 'pending' && (
-              <Button disabled={busy || sending} onClick={() => void hold()}>
-                {t('palette.qHeld')}
+          <AskOptions q={q} picked={choice} sending={sending} disabled={busy} onPick={key => submit(key, memo)} />
+          {error && <Notice tone="error">{error}</Notice>}
+          {sending ? (
+            <p className="ask-foot" role="status">
+              <span>{t('question.queued')}</span>
+              <Button size="sm" onClick={undoHere}>
+                {t('common.undo')}
               </Button>
-            )}
-            <span className="spacer" />
-            <span className="key-hints quiet small">
-              {pickKeys.length > 0 && (
-                <span>
-                  {tx('question.keysPick', {
-                    keys: (
-                      <>
-                        {pickKeys.map((k, i) => (
-                          <Fragment key={k}>
-                            {i > 0 && ' '}
-                            <kbd>{k}</kbd>
-                          </Fragment>
-                        ))}
-                      </>
-                    ),
-                  })}
-                </span>
+            </p>
+          ) : (
+            <>
+              {noting && (
+                <div className="ask-memo">
+                  <TextArea
+                    ref={memoBox}
+                    aria-label={t('question.memoLabel')}
+                    placeholder={t(options.length > 0 ? 'question.memoPlaceholder' : 'question.memoOnlyPlaceholder')}
+                    value={memo}
+                    rows={2}
+                    onChange={event => setMemo(event.target.value)}
+                    onKeyDown={onMemoKey}
+                  />
+                  <Button variant={memo.trim() ? 'primary' : 'default'} disabled={busy || !memo.trim()} onClick={() => submit('', memo)}>
+                    {t('question.sendMemo')}
+                  </Button>
+                </div>
               )}
-              <span>{tx('question.keysSend', { enter: <kbd>Enter</kbd> })}</span>
-              {keyWorks('h', options) && <span>{tx('question.keysHold', { h: <kbd>H</kbd> })}</span>}
-              {keyWorks('m', options) && <span>{tx('question.keysMemo', { m: <kbd>M</kbd> })}</span>}
-            </span>
-          </div>
-          {peers.length > 0 && (
-            <div className="forward">
-              <Select compact value={forwardTo} disabled={busy || sending} onChange={event => setForwardTo(event.target.value)} title={t('question.forwardTitle')} aria-label={t('question.forwardTitle')}>
-                <option value="">{t('question.forwardPick')}</option>
-                {peers.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </Select>
-              <Button size="sm" disabled={busy || sending || !forwardTo} onClick={() => void forward()}>
-                {t('question.forward')}
-              </Button>
-            </div>
+              <p className="ask-foot">
+                {!noting && (
+                  <Button variant="ghost" size="sm" disabled={busy} title={t('question.memoTitle')} onClick={note}>
+                    {t('question.addMemo')}
+                  </Button>
+                )}
+                {q.status === 'pending' && (
+                  <Button variant="ghost" size="sm" disabled={busy} title={t('question.holdTitle')} onClick={() => void hold()}>
+                    {t('question.hold')}
+                  </Button>
+                )}
+                {holdArmed > 0 && <span className="quiet">{t('question.holdAgain')}</span>}
+                {forwardedTo && <span className="quiet">{t('question.forwarded', { session: forwardedTo })}</span>}
+                {reach === 'gone' && !resume && <span className="quiet">{t('question.goneTitle')}</span>}
+              </p>
+            </>
           )}
         </>
-      ) : null}
-      {onOpenTask && !docked && (
-        <Button variant="link" className="mt-sm" onClick={onOpenTask}>
-          {t('question.toTask', { task: q.task_title })}
-        </Button>
+      ) : (
+        <dl className="ask-answer">
+          <dt>{t('history.colAnswer')}</dt>
+          <dd>{q.choice ? (chosen?.label ?? q.choice) : t('question.memoOnly')}</dd>
+          {q.memo && (
+            <>
+              <dt>{t('history.memo')}</dt>
+              <dd>{q.memo}</dd>
+            </>
+          )}
+          <dt>{t('history.colAnsweredAt')}</dt>
+          <dd>
+            {q.answered_at ? clock(q.answered_at) : '-'}, {q.delivered ? t('question.delivered') : reach === 'gone' ? t('question.notDeliveredGone') : t('question.notDelivered')}
+          </dd>
+        </dl>
       )}
-
-      {/* Where it came from: for looking up, not for answering, so last and quiet. */}
-      {!docked && (
-        <footer className="q-source quiet small" title={t('question.sourceTitle')}>
-          <span className="q-source-label">{t('question.source')}</span>
-          <span>
-            {agent
-              ? tx('question.fromAgent', { project: sessionProject, agent: <AgentBadge tag={agent} />, session: <span className="mono-inline">{q.session_id}</span> })
-              : tx('question.from', { project: sessionProject, session: <span className="mono-inline">{q.session_id}</span> })}
-          </span>
-          {q.turn_id && <span>{t('question.round', { round: q.turn_id })}</span>}
-          <span>{t('question.askedAt', { time: clock(q.created_at) })}</span>
-        </footer>
-      )}
-    </div>
+    </article>
   )
 }

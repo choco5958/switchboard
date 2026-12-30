@@ -1,24 +1,13 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { AgentDetect, UpdateStatus } from '../../shared/types'
+import type { UpdateStatus } from '../../shared/types'
+import type { WorkFolder } from '../../shared/workFolders'
 import { t } from '../../shared/i18n'
-import { shortcutGroups } from './shortcuts'
-import { AGENTS_FOUND } from './Dock'
-import { Button, Chip, Dialog, Notice } from './ui'
+import { MAC, shortcutGroups } from './shortcuts'
+import { WorkLoss, useWorkCheck } from './WorkFolders'
+import { Button, Chip, Confirm, Dialog, Field, IconButton, Input, Segmented } from './ui'
 
 // Parts of the app's flows that stand on their own: the shortcut list, the new-version chip,
 // and the second step before turning on something that gives sessions broad access.
-
-const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent)
-
-// Scroll a settings section into view once the settings tab has drawn it.
-export function scrollToSection(id: string, tries = 20): void {
-  const el = document.getElementById(id)
-  if (el) {
-    el.scrollIntoView({ block: 'start' })
-    return
-  }
-  if (tries > 0) requestAnimationFrame(() => scrollToSection(id, tries - 1))
-}
 
 export function ShortcutHelp({ keysAnywhere, onClose }: { keysAnywhere: boolean; onClose: () => void }) {
   const close = useRef<HTMLButtonElement>(null)
@@ -26,36 +15,42 @@ export function ShortcutHelp({ keysAnywhere, onClose }: { keysAnywhere: boolean;
     <Dialog label={t('keys.title')} onClose={onClose} initial={close} className="shortcut-help">
       <div className="shortcut-head">
         <h2>{t('keys.title')}</h2>
-        <Button ref={close} variant="ghost" size="sm" onClick={onClose}>
+        <Button ref={close} size="sm" onClick={onClose}>
           {t('common.close')}
         </Button>
       </div>
       <div className="shortcut-body">
-        {shortcutGroups(MAC, keysAnywhere).map(group => (
-          <section key={group.title} className="shortcut-group">
-            <h3>{t(group.title)}</h3>
-            {group.note && <p className="quiet small">{t(group.note)}</p>}
-            <dl>
-              {group.items.map(item => (
-                <Fragment key={`${item.label}-${item.keys.join()}`}>
-                  <dt>
-                    {item.keys.map((k, i) => (
-                      <Fragment key={`${k}-${i}`}>
-                        {i > 0 && ' '}
-                        <kbd>{k}</kbd>
-                      </Fragment>
-                    ))}
-                  </dt>
-                  <dd>{t(item.label)}</dd>
-                </Fragment>
-              ))}
-            </dl>
-          </section>
-        ))}
+        <ShortcutList keysAnywhere={keysAnywhere} away />
         <p className="quiet small">{t('keys.typingNote', { key: MAC ? '⌘/' : 'Ctrl+/' })}</p>
       </div>
     </Dialog>
   )
+}
+
+// Every key the app takes, in groups: in the dialog above (`away` from the settings, so it says
+// where the choice is) and in the settings.
+export function ShortcutList({ keysAnywhere, away = false }: { keysAnywhere: boolean; away?: boolean }) {
+  return shortcutGroups(MAC, keysAnywhere).map(group => (
+    <section key={group.title} className="shortcut-group">
+      <h3>{t(group.title)}</h3>
+      {group.note && <p className="quiet small">{away && !keysAnywhere ? `${t(group.note)} ${t('keys.decisionWhere')}` : t(group.note)}</p>}
+      <dl>
+        {group.items.map(item => (
+          <Fragment key={`${item.label}-${item.keys.join()}`}>
+            <dt>
+              {item.keys.map((k, i) => (
+                <Fragment key={`${k}-${i}`}>
+                  {i > 0 && ' '}
+                  <kbd>{k}</kbd>
+                </Fragment>
+              ))}
+            </dt>
+            <dd>{t(item.label)}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
+  ))
 }
 
 // A small chip in the top bar while a new version downloads or waits to install; it opens the
@@ -70,7 +65,7 @@ export function UpdateChip({ onOpen }: { onOpen: () => void }) {
   const ready = status.state === 'ready'
   const version = status.latest ?? ''
   return (
-    <Chip tone={ready ? 'good' : 'neutral'} className="update-chip" title={t(ready ? 'update.chipReadyTitle' : 'update.chipDownloadingTitle', { version })} onClick={onOpen}>
+    <Chip tone={ready ? 'good' : 'neutral'} title={t(ready ? 'update.chipReadyTitle' : 'update.chipDownloadingTitle', { version })} onClick={onOpen}>
       {t(ready ? 'update.chipReady' : 'update.chipDownloading')}
     </Chip>
   )
@@ -81,107 +76,203 @@ export function UpdateChip({ onOpen }: { onOpen: () => void }) {
 export const OPEN_SETTINGS = 'switchboard:open-settings'
 export const openSettings = (section: string) => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: section }))
 
-const SKIP_CONNECT_KEY = 'claude-ide:first-run-connect-skipped'
+const SKIP_AWAY_KEY = 'claude-ide:first-run-connect-skipped'
 
-function connectSkipped(): boolean {
+function awaySkipped(): boolean {
   try {
-    return localStorage.getItem(SKIP_CONNECT_KEY) === '1'
+    return localStorage.getItem(SKIP_AWAY_KEY) === '1'
   } catch {
     return false
   }
 }
 
-// The first run's fourth step: answering away from the desk, by phone or Telegram. Optional, so it
-// can be skipped; skipping is remembered on this computer only.
-export function ConnectStep() {
-  const [skipped, setSkipped] = useState(connectSkipped)
-  if (skipped) return null
+// Answering away from the desk, by phone or Telegram: told once there is a session to answer, and
+// gone once one of them is on or the person closes it (remembered on this computer only).
+export function AwayTip() {
+  const [skipped, setSkipped] = useState(awaySkipped)
+  // Told only once it is known that neither is on, so it never comes and goes.
+  const [off, setOff] = useState(false)
+  useEffect(() => {
+    if (skipped) return
+    void Promise.all([window.ide.bridge('GET', '/telegram'), window.ide.bridge('GET', '/mobile')]).then(
+      ([telegram, mobile]) => setOff(telegram.ok && mobile.ok && telegram.json.paired !== true && mobile.json.enabled !== true),
+      () => undefined,
+    )
+  }, [skipped])
+  if (skipped || !off) return null
   const skip = () => {
     setSkipped(true)
     try {
-      localStorage.setItem(SKIP_CONNECT_KEY, '1')
+      localStorage.setItem(SKIP_AWAY_KEY, '1')
     } catch {
       // per-viewer convenience only
     }
   }
   return (
-    <li className="first-run-connect">
-      <b>{t('home.step4')}</b> <span className="quiet small">{t('home.optional')}</span>
-      <p className="quiet">{t('home.step4Body')}</p>
-      <div className="first-run-links">
-        <Button variant="link" size="sm" className="inline-link" onClick={() => openSettings('settings-mobile')}>
-          {t('home.step4Mobile')}
-        </Button>
-        <Button variant="link" size="sm" className="inline-link" onClick={() => openSettings('settings-telegram')}>
-          {t('home.step4Telegram')}
-        </Button>
-        <Button variant="link" size="sm" className="inline-link quiet" onClick={skip}>
-          {t('home.skip')}
-        </Button>
-      </div>
-    </li>
+    <aside className="away-tip">
+      <p>{t('home.away')}</p>
+      <Button size="sm" onClick={() => openSettings('settings-mobile')}>
+        {t('home.awayPhone')}
+      </Button>
+      <Button size="sm" onClick={() => openSettings('settings-telegram')}>
+        {t('home.awayTelegram')}
+      </Button>
+      <IconButton icon="close" size="sm" label={t('home.awayClose')} onClick={skip} />
+    </aside>
   )
 }
 
-// Claude Code is not on this computer's PATH (agents:detect, the same look the dock uses):
-// how to install it, and a look again once it is in.
-export function ClaudeMissingNotice() {
-  const [found, setFound] = useState<AgentDetect | null>(null)
-  const [looking, setLooking] = useState(false)
+// A session's own name in the person's words; empty takes it back to the one it had by itself.
+export function RenameDialog({ name, onRename, onClose }: { name: string; onRename: (name: string) => void; onClose: () => void }) {
+  const [text, setText] = useState(name)
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <Dialog label={t('session.rename')} onClose={onClose} initial={field} className="ask-dialog">
+      <form
+        onSubmit={event => {
+          event.preventDefault()
+          onClose()
+          if (text.trim() !== name) onRename(text.trim())
+        }}
+      >
+        <h2>{t('session.rename')}</h2>
+        <Input ref={field} value={text} maxLength={80} aria-label={t('session.renameLabel')} onChange={event => setText(event.target.value)} onFocus={event => event.target.select()} />
+        <p className="quiet">{t('session.renameHint')}</p>
+        <div className="dialog-actions">
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button type="submit" variant="primary">
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+const TRIES = [3, 5, 10] as const
+// The command each folder was last kept at, offered first the next time. For this window's person only.
+const loopKey = (cwd: string) => `claude-ide:loop:${cwd}`
+const lastLoop = (cwd: string): string => {
+  try {
+    return localStorage.getItem(loopKey(cwd)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+// Keeping a session at a command until it passes (src/main/untilPass.ts): the command, with the ones
+// its folder has as a start, and how often to try.
+export function LoopDialog({ cwd, onStart, onClose }: { cwd: string; onStart: (command: string, max: number) => Promise<string | null>; onClose: () => void }) {
+  const field = useRef<HTMLInputElement>(null)
+  const [command, setCommand] = useState(() => lastLoop(cwd))
+  const [tries, setTries] = useState<string>('5')
+  const [offers, setOffers] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
-    void window.ide.detectAgents?.().then(setFound, () => undefined)
-    const again = (event: Event) => setFound((event as CustomEvent<AgentDetect>).detail)
-    window.addEventListener(AGENTS_FOUND, again)
-    return () => window.removeEventListener(AGENTS_FOUND, again)
-  }, [])
-  if (!found || found.found.claude) return null
-  const look = async () => {
-    setLooking(true)
-    const result = await window.ide.detectAgents(true).finally(() => setLooking(false))
-    setFound(result)
-    window.dispatchEvent(new CustomEvent(AGENTS_FOUND, { detail: result }))
+    void window.ide.loopCommands(cwd).then(list => {
+      setOffers(list)
+      setCommand(now => now || list[0] || '')
+    })
+  }, [cwd])
+  const start = async () => {
+    if (!command.trim()) {
+      setError(t('loop.needCommand'))
+      return field.current?.focus()
+    }
+    setBusy(true)
+    const failed = await onStart(command.trim(), Number(tries))
+    setBusy(false)
+    if (failed) return setError(failed)
+    try {
+      localStorage.setItem(loopKey(cwd), command.trim())
+    } catch {
+      // Offered again only as a convenience.
+    }
+    onClose()
   }
   return (
-    <Notice
-      tone="warn"
-      title={t('home.claudeMissing')}
-      className="claude-missing"
-      action={
-        <Button size="sm" disabled={looking} onClick={() => void look()}>
-          {looking ? t('agents.looking') : t('agents.lookAgain')}
-        </Button>
-      }
-    >
-      <span className="small">{t('home.claudeMissingBody')}</span>
-      <code className="claude-install">{CLAUDE_INSTALL}</code>
-    </Notice>
+    <Dialog label={t('loop.title')} onClose={onClose} initial={field} className="ask-dialog">
+      <form
+        onSubmit={event => {
+          event.preventDefault()
+          void start()
+        }}
+      >
+        <h2>{t('loop.title')}</h2>
+        <p className="quiet">{t('loop.lead')}</p>
+        <Field label={t('loop.command')} error={error}>
+          <Input
+            ref={field}
+            mono
+            value={command}
+            placeholder="pnpm test"
+            spellCheck={false}
+            autoCapitalize="off"
+            onChange={event => {
+              setCommand(event.target.value)
+              setError('')
+            }}
+          />
+        </Field>
+        {offers.length > 1 && (
+          <div className="chips" role="group" aria-label={t('loop.offers')}>
+            {offers.map(one => (
+              <Chip key={one} on={one === command} aria-pressed={one === command} onClick={() => setCommand(one)}>
+                {one}
+              </Chip>
+            ))}
+          </div>
+        )}
+        <div className="field">
+          <span className="field-label" aria-hidden="true">
+            {t('loop.max')}
+          </span>
+          <Segmented label={t('loop.max')} value={tries} onChange={setTries} items={TRIES.map(n => ({ key: String(n), label: t('loop.times', { n }) }))} />
+        </div>
+        <div className="dialog-actions">
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {t('loop.start')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   )
 }
 
-const CLAUDE_INSTALL = 'npm i -g @anthropic-ai/claude-code'
-
-// The second step before turning on a setting that lets sessions reach further than the
-// default. The checkbox only asks; this dialog says what changes, and only its button turns it on.
-export function RiskyConfirm({ title, children, onConfirm, onClose }: { title: string; children: ReactNode; onConfirm: () => void; onClose: () => void }) {
-  const cancel = useRef<HTMLButtonElement>(null)
+// Closing a session's terminal ends the agent in it, so it is asked first, by the session's name.
+// One in a work folder of its own (WorkFolders.tsx) is asked about that too: ticked from the start
+// only when nothing is lost with it. onConfirm's answer: remove the folder as well, and with what.
+export function CloseDialog({ name, working, ended, folder, onConfirm, onClose }: { name: string; working: boolean; ended?: boolean; folder?: WorkFolder; onConfirm: (remove: 'no' | 'safe' | 'force') => void; onClose: () => void }) {
+  const check = useWorkCheck(folder?.path)
+  const [ticked, setTicked] = useState<boolean | null>(null)
+  const remove = !!check && (ticked ?? check.safe)
   return (
-    <Dialog label={title} onClose={onClose} initial={cancel} className="risky-confirm">
-      <h2>{title}</h2>
-      <div className="risky-body">{children}</div>
-      <div className="actions risky-actions">
-        <Button ref={cancel} onClick={onClose}>
-          {t('common.cancel')}
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => {
-            onClose()
-            onConfirm()
-          }}
-        >
-          {t('risky.enable')}
-        </Button>
-      </div>
-    </Dialog>
+    <Confirm title={t('session.closeAsk')} action={t('session.close')} onConfirm={() => onConfirm(!remove ? 'no' : check.safe ? 'safe' : 'force')} onClose={onClose}>
+      <p>
+        <b>{name}</b>
+      </p>
+      {!ended && <p>{t(working ? 'session.closeWorking' : 'session.closeBody')}</p>}
+      {folder && (
+        <div className="close-folder">
+          <label className="check-row">
+            <input type="checkbox" checked={remove} disabled={!check} onChange={event => setTicked(event.target.checked)} />
+            {t('work.removeToo')}
+          </label>
+          <WorkLoss check={check} folder={folder} />
+        </div>
+      )}
+    </Confirm>
+  )
+}
+
+// The second step before turning on a setting that lets sessions reach further than the default:
+// the switch only asks, this says what changes, and only its button turns it on.
+export function RiskyConfirm({ title, children, onConfirm, onClose }: { title: string; children: ReactNode; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Confirm title={title} action={t('risky.enable')} onConfirm={onConfirm} onClose={onClose}>
+      {children}
+    </Confirm>
   )
 }

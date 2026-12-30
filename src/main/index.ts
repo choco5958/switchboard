@@ -2,7 +2,7 @@
 // single instance and the updater. The app logic runs in core.ts on the Platform this file
 // gives it (platform.ts), the same logic the Tauri host runs (docs/tauri-이전.md).
 
-import { app, BrowserWindow, dialog, ipcMain as rawIpcMain, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, webContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain as rawIpcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, webContents } from 'electron'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -86,7 +86,7 @@ const electronPlatform: Platform = {
     return answer.response
   },
   pickFolder: async title => {
-    const picked = await dialog.showOpenDialog({ properties: ['openDirectory'], title })
+    const picked = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title, message: title })
     return picked.canceled ? null : (picked.filePaths[0] ?? null)
   },
   openPath: path => shell.openPath(path),
@@ -158,7 +158,8 @@ function createWindow(): void {
     // Below this the sidebar, the main area and the top bar's right group no longer fit side by side.
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#0f1424',
+    // The default theme's --bg, so the window does not blink before the page draws (themes/a3.css, a3light.css).
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#131417' : '#ffffff',
     title: 'Switchboard',
     icon: ICON,
     // Captures run without a window on screen, so checks never cover what the person is doing.

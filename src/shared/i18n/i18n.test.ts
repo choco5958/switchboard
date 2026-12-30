@@ -10,7 +10,9 @@ import {
   eventKindSlug,
   format,
   getLang,
+  labelled,
   langFromLocale,
+  listed,
   nodeKindLabel,
   nodeOwnerLabel,
   nodeStatusLabel,
@@ -20,9 +22,9 @@ import {
   setLang,
   stageLabel,
   t,
+  taskStatusLabel,
   tIn,
   tOr,
-  taskStatusLabel,
   type Lang,
 } from './index'
 import { ko } from './ko'
@@ -61,10 +63,8 @@ describe('dictionaries', () => {
 
   test('no Korean particle hangs on a value put in (docs/용어.md)', () => {
     // 이/가, 을/를, 은/는, 와/과 and 로/으로 change with the value's last sound ("0.3.41이", "0.3.42가").
-    // The two home steps put in a label that never changes ("+ 프로젝트", "+").
-    const fixed = ['home.step1Body', 'home.step2Body']
     const hangs = /\{\w+\}["”’」]?(이|가|을|를|은|는|와|과|로|으로)(?=[\s.,?!:)]|$)/
-    expect(Object.entries(ko).filter(([key, value]) => !fixed.includes(key) && hangs.test(value)).map(([key]) => key)).toEqual([])
+    expect(Object.entries(ko).filter(([, value]) => hangs.test(value)).map(([key]) => key)).toEqual([])
   })
 
   test('the product name stays as it is', () => {
@@ -111,27 +111,43 @@ describe('language choice', () => {
 
 describe('t() with values', () => {
   test('fills {name} placeholders and leaves unknown ones', () => {
-    expect(t('app.askedReport', { id: 'abc' })).toBe('abc 세션에 진행 보고를 요청했습니다.')
+    expect(t('app.askedReport', { name: 'abc' })).toBe('진행 보고를 요청했습니다: abc')
     expect(format('{a} and {b}', { a: 1 })).toBe('1 and {b}')
   })
 
   test('picks the English plural by the count', () => {
-    expect(tIn('en', 'app.archivedDone', { n: 1 })).toBe('Moved 1 finished task to the archive.')
-    expect(tIn('en', 'app.archivedDone', { n: 3 })).toBe('Moved 3 finished tasks to the archive.')
-    expect(tIn('ko', 'app.archivedDone', { n: 3 })).toBe('완료된 작업 3개를 보관함으로 옮겼습니다.')
+    expect(tIn('en', 'app.archivedDone', { n: 1 })).toBe('Archived 1 finished task.')
+    expect(tIn('en', 'app.archivedDone', { n: 3 })).toBe('Archived 3 finished tasks.')
+    expect(tIn('ko', 'app.archivedDone', { n: 3 })).toBe('끝난 작업 3개를 보관했습니다.')
   })
 
   test('tOr falls back for ids that have no key', () => {
-    expect(tOr('theme.a3', 'x')).toBe('기본 남색')
+    expect(tOr('theme.a3', 'x')).toBe('어둡게')
     expect(tOr('theme.someday', '언젠가')).toBe('언젠가')
   })
 
   test('relative times', () => {
     expect(agoText(37_000)).toBe('37초 전')
+    expect(agoText(0)).toBe('1초 전')
     expect(agoText(37_000, 'en')).toBe('37s ago')
-    expect(agoText(5 * 60_000, 'ja')).toBe('5分前')
-    expect(agoText(3 * 3_600_000, 'zh-CN')).toBe('3小时前')
+    expect(agoText(5 * 60_000, 'ja')).toBe('5 分前')
+    expect(agoText(3 * 3_600_000, 'zh-CN')).toBe('3 小时前')
     expect(agoText(2 * 86_400_000, 'en')).toBe('2d ago')
+  })
+})
+
+describe('joining a line', () => {
+  test('each language has its own comma, and what is empty is left out', () => {
+    expect(listed(['shop-web', '', undefined, false, 'Claude'], 'ko')).toBe('shop-web, Claude')
+    expect(listed(['shop-web', 'Claude'], 'en')).toBe('shop-web, Claude')
+    expect(listed(['shop-web', 'Claude'], 'ja')).toBe('shop-web、Claude')
+    expect(listed(['shop-web', 'Claude'], 'zh-CN')).toBe('shop-web，Claude')
+    expect(listed([], 'ja')).toBe('')
+  })
+
+  test('a name and its value', () => {
+    expect(labelled('답할 것', '검색을 무엇으로 만들까요?', 'ko')).toBe('답할 것: 검색을 무엇으로 만들까요?')
+    expect(labelled('要回答', '搜索用什么来做？', 'zh-CN')).toBe('要回答：搜索用什么来做？')
   })
 })
 
@@ -147,7 +163,7 @@ describe('labels of stored values', () => {
     ['task status', taskStatusLabel, ['하는 중', '대기', '보관'], {
       ko: ['진행 중', '대기 중', '보관'],
       en: ['In progress', 'Waiting', 'Archived'],
-      ja: ['進行中', '待機中', 'アーカイブ'],
+      ja: ['進行中', '待機中', '保管'],
       'zh-CN': ['进行中', '等待中', '已归档'],
     }],
     ['node status', nodeStatusLabel, ['대기', '지금', '끝', '실패'], {
@@ -169,10 +185,10 @@ describe('labels of stored values', () => {
       'zh-CN': ['子代理', '评审者', '用户', '编排者'],
     }],
     ['comment status', commentStatusLabel, ['열림', '보냄', '해결', '전체'], {
-      ko: ['열림', '보냄', '해결', '전체'],
-      en: ['Open', 'Sent', 'Resolved', 'All'],
-      ja: ['未対応', '送信済み', '解決済み', 'すべて'],
-      'zh-CN': ['待处理', '已发送', '已解决', '全部'],
+      ko: ['보내기 전', '보냄', '해결됨', '전체'],
+      en: ['Not sent', 'Sent', 'Resolved', 'All'],
+      ja: ['送信前', '送信済み', '解決済み', 'すべて'],
+      'zh-CN': ['未发送', '已发送', '已解决', '全部'],
     }],
   ]
   for (const [name, label, values, expected] of cases) {
@@ -184,15 +200,15 @@ describe('labels of stored values', () => {
   test('event kinds, including the ones sessions and the app write', () => {
     // The stored kind and its Korean label, which may be another word.
     const kinds: Record<string, string> = {
-      작업: '작업', '결정 대기': '결정 질문', 보류: '보류', 답함: '답함', 전달: '전달', 계획: '계획', 단계: '단계',
-      되살림: '되살림', 보관: '보관', 워크트리: '워크트리', 작업자: '서브에이전트', 시작: '시작', 끝: '완료', 실패: '실패',
+      작업: '작업', '결정 대기': '질문', 보류: '미뤄 둠', 답함: '답함', 전달: '전달', 계획: '계획', 단계: '단계',
+      되살림: '되살림', 보관: '보관', 워크트리: '작업 폴더', 작업자: '서브에이전트', 시작: '시작', 끝: '완료', 실패: '실패',
       대기: '대기', 메시지: '메시지', 로그: '로그', 에이전트: '에이전트', '화면 코멘트': '화면 코멘트', '코드 코멘트': '코드 코멘트', '직접 입력': '직접 입력',
     }
     for (const [kind, label] of Object.entries(kinds)) {
       expect(eventKindLabel(kind, 'ko')).toBe(label)
       expect(eventKindLabel(kind, 'en')).not.toBe(kind)
     }
-    expect(eventKindLabel('결정 대기', 'en')).toBe('Decision needed')
+    expect(eventKindLabel('결정 대기', 'en')).toBe('Question')
   })
 
   // The stored words live in the bridge, the mod and the app. Reading them from their sources

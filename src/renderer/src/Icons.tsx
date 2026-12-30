@@ -5,6 +5,8 @@ const PATHS = {
   question: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01',
   debug: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z',
   archive: 'M3 5h18v4H3zM5 9v10h14V9M10 13h4',
+  browser: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
   log: 'M5 6h14M5 10h14M5 14h10M5 18h7',
   settings:
@@ -36,6 +38,7 @@ const PATHS = {
 } as const
 
 export type IconName = keyof typeof PATHS
+export const ICON_NAMES = Object.keys(PATHS) as IconName[]
 
 // Three sizes only: sm sits in a line of small text and in small buttons, md in toolbars, lg in the rail.
 export const ICON_PX = { sm: 14, md: 16, lg: 18 } as const
@@ -43,7 +46,8 @@ export type IconSize = keyof typeof ICON_PX
 
 export function Icon({ name, size = 'md' }: { name: IconName; size?: IconSize }) {
   const px = ICON_PX[size]
-  // The play mark is a filled shape; the rest are lines.
+  // The play mark is a filled shape; the rest are lines. The three dots are drawn a little heavier,
+  // or they fade beside the other icons.
   const filled = name === 'play'
   return (
     <svg
@@ -53,7 +57,7 @@ export function Icon({ name, size = 'md' }: { name: IconName; size?: IconSize })
       viewBox="0 0 24 24"
       fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"
-      strokeWidth={filled ? 1 : 1.8}
+      strokeWidth={filled ? 1 : name === 'more' ? 3 : 1.8}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

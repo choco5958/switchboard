@@ -1,5 +1,5 @@
 import { shellQuote } from './projects'
-import { t, type Key } from './i18n'
+import { listed, t, type Key } from './i18n'
 
 // Agent CLIs besides Claude Code. Each preset knows how to hand the CLI the
 // Switchboard MCP server (mcp/server.ts) for one run only: a flag, an env var on the
@@ -44,6 +44,9 @@ export type AgentPreset = {
   // How it goes on with its latest conversation in the folder (CONTINUE_LAST), for a session moved to
   // another account (src/main/accountRotate.ts). Checked with the real CLI by scripts/account-check.ts.
   continueArgs?: string[]
+  // How the CLI takes the first instruction as it starts, with {} for it (firstPromptArgs). Absent:
+  // the app types it in once the CLI waits for input (src/main/firstPrompt.ts).
+  promptArgs?: string
 }
 
 // In place of a conversation id: the CLI's latest conversation in the folder (AgentPreset.continueArgs).
@@ -182,6 +185,7 @@ export const PRESETS: AgentPreset[] = [
     how: 'agents.how.codex',
     resumeArgs: id => ['resume', id],
     continueArgs: ['resume', '--last'],
+    promptArgs: '-- {}',
     // The value of -c is TOML.
     mcp: server => ({
       args: ['-c', `mcp_servers.${MCP_NAME}.command=${tomlString(server.command)}`, '-c', `mcp_servers.${MCP_NAME}.args=[${server.args.map(tomlString).join(',')}]`],
@@ -197,6 +201,7 @@ export const PRESETS: AgentPreset[] = [
     how: 'agents.how.gemini',
     resumeArgs: id => ['--resume', id],
     continueArgs: ['--resume', 'latest'],
+    promptArgs: '--prompt-interactive={}',
     mcp: (server, configFile) => ({
       // `trust`: Switchboard's own tools run without a confirmation, as they do in Claude Code
       // (the mod's tools); the CLI still asks for its own shell and file tools. open_in_ide's
@@ -216,6 +221,7 @@ export const PRESETS: AgentPreset[] = [
     how: 'agents.how.qwen',
     resumeArgs: id => ['--resume', id],
     continueArgs: ['--continue'],
+    promptArgs: '--prompt-interactive={}',
     mcp: (server, configFile) => ({
       args: ['--mcp-config', configFile],
       file: { mcpServers: { [MCP_NAME]: { command: server.command, args: server.args, trust: true } } },
@@ -234,6 +240,7 @@ export const PRESETS: AgentPreset[] = [
     how: 'agents.how.copilot',
     resumeArgs: id => ['--resume', id],
     continueArgs: ['--continue'],
+    promptArgs: '--interactive={}',
     mcp: (server, configFile) => ({
       args: ['--additional-mcp-config', `@${configFile}`],
       file: { mcpServers: { [MCP_NAME]: { type: 'local', command: server.command, args: server.args, tools: ['*'] } } },
@@ -278,6 +285,7 @@ export const PRESETS: AgentPreset[] = [
     docs: 'https://opencode.ai/docs/mcp-servers/',
     how: 'agents.how.opencode',
     resumeArgs: id => ['--session', id],
+    promptArgs: '--prompt={}',
     // OpenCode 2 runs every TUI on one background service, started by the first: a second terminal's
     // env never reached it, so it had no server of its own. --standalone gives the run a private
     // server with this env (OpenCode 2.2.5, tested); OpenCode 1 has no such flag and no service.
@@ -321,6 +329,7 @@ export const PRESETS: AgentPreset[] = [
     docs: 'https://cursor.com/docs/cli/reference/parameters',
     how: 'agents.how.cursor',
     resumeArgs: id => ['--resume', id],
+    promptArgs: '-- {}',
     // A plugin (--plugin-dir) holding the server: Cursor starts a plugin's MCP servers with no
     // approval and without --approve-mcps, which would also approve a cloned repo's own servers
     // (cursor-agent 2026.11.05, tested). Cursor names the server after the plugin's folder, so every
@@ -345,6 +354,7 @@ export const PRESETS: AgentPreset[] = [
     // mcp_servers and plugins.paths (grok inspect, tested). --agent would carry mcpServers, but it
     // replaces Grok's own agent and its prompt.
     how: 'agents.how.grok',
+    promptArgs: '-- {}',
     mcp: null,
   },
   {
@@ -410,17 +420,20 @@ export function presetOf(id: string): AgentPreset | undefined {
 // Claude Code, as the other agents are described: listed, looked for and named the same way. It is
 // not in PRESETS, whose CLIs open with a per-run MCP server (src/main/agentTerms.ts): Claude Code
 // opens with the mod (src/main/terminals.ts claudeLine), which does all the hooks do and more.
+// Installed with its own installer (https://code.claude.com/docs/en/setup), which needs no Node.
+const ON_WINDOWS = typeof process === 'undefined' ? /Windows/.test(globalThis.navigator?.userAgent ?? '') : process.platform === 'win32'
 export const CLAUDE: AgentPreset = {
   id: 'claude',
   label: 'Claude Code',
   bin: 'claude',
-  install: 'npm i -g @anthropic-ai/claude-code',
+  install: ON_WINDOWS ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash',
   docs: 'https://code.claude.com/docs',
   how: 'agents.how.claude',
   mcp: null,
   via: 'mod',
   resumeArgs: id => ['--resume', id],
   continueArgs: ['--continue'],
+  promptArgs: '-- {}',
 }
 
 // Every agent the app knows, Claude Code first: for lists, detection and names.
@@ -489,6 +502,24 @@ export function geminiRun(policyFile: string, abilities: readonly string[], resu
     env: { SWITCHBOARD_ABILITIES: abilities.join(','), [EXTENSION_RUN_ENV]: '1' },
     files: [{ path: policyFile, content: `[[rule]]\ntoolName = "*"\nmcpName = "${MCP_NAME}"\ndecision = "allow"\npriority = 100\n` }],
   }
+}
+
+// The first instruction of a run goes in through the shell's environment, so nothing in it is read
+// by the shell: the line only names the variable, in double quotes.
+export const PROMPT_ENV = 'SWITCHBOARD_PROMPT'
+export const PROMPT_MAX = 50_000
+// The shells whose "$NAME" is the variable whole, line breaks and all. csh stops at a line break,
+// nushell has another form, and on Windows an argument loses its double quotes on the way.
+const PROMPT_SHELLS = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish']
+
+// What to add to a run's line and environment for its first instruction, or null when this shell or
+// CLI cannot take it so. A single word gets a space after it: Claude Code and Cursor would read a
+// word that is one of their commands ("update") as the command, even after --.
+export function firstPromptArgs(preset: Pick<AgentPreset, 'promptArgs'>, prompt: string, shell: string): { words: string; env: Record<string, string> } | null {
+  const said = prompt.replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim()
+  const name = shell.split('/').pop() ?? ''
+  if (!said || said.length > PROMPT_MAX || !preset.promptArgs || !PROMPT_SHELLS.includes(name)) return null
+  return { words: preset.promptArgs.replace('{}', `"$${PROMPT_ENV}"`), env: { [PROMPT_ENV]: /\s/.test(said) ? said : `${said} ` } }
 }
 
 export const PLACEHOLDERS = ['server', 'command', 'args', 'args_json', 'config_file', 'config_json', 'name'] as const
@@ -593,7 +624,7 @@ export function validateCustom(
     if (mcp.length > 600 || CONTROL.test(mcp)) return { error: t('agents.err.mcpLine') }
     const used = [...mcp.matchAll(/\{([^}]*)\}/g)].map(m => m[1] ?? '')
     const unknown = used.find(key => !(PLACEHOLDERS as readonly string[]).includes(key))
-    if (unknown !== undefined) return { error: t('agents.err.unknownPlaceholder', { name: `{${unknown}}`, list: PLACEHOLDERS.map(p => `{${p}}`).join(', ') }) }
+    if (unknown !== undefined) return { error: t('agents.err.unknownPlaceholder', { name: `{${unknown}}`, list: listed(PLACEHOLDERS.map(p => `{${p}}`)) }) }
     if (used.length === 0) return { error: t('agents.err.needPlaceholder', { example: '{server}' }) }
     if (/['"]\{|\}['"]/.test(mcp)) return { error: t('agents.err.quoted') }
   }

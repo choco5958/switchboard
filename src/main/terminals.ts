@@ -4,19 +4,21 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import * as pty from 'node-pty'
-import type { TermInfo } from '../shared/types'
+import type { TermAsking, TermInfo } from '../shared/types'
 import { projectName, shellQuote, terminalEnv } from '../shared/projects'
 import { accountDir, ccrPath, claudeLauncher, claudeLine } from './termAccount'
 import { accountPaths, accountRuns, keptRun, runAccount } from './accounts'
 import { ccrPaths } from './account'
-import { pasteModeAfter, type TypingTarget } from './agentInput'
+import { menuAsks, pasteModeAfter, type TypingTarget } from './agentInput'
 import { createScreen, type Screen } from './termScreen'
 import { t } from '../shared/i18n'
 import { writeOpenUrl } from './openUrl'
+import { answerTrust } from './trustAnswer'
 import { nodeExecutable, nodeRoot } from './appRoot'
 import { nodeEntry } from './runtime'
 import { loginShell } from './shell'
-import { CONTINUE_LAST, resumableId, shellWord } from '../shared/agents'
+import { CLAUDE, CONTINUE_LAST, firstPromptArgs, resumableId, shellWord } from '../shared/agents'
+import { nameOfPrompt, topicOfTitle } from '../shared/sessionName'
 import { HOST_DOWN, hostSupported, localBackend, terminalHosts, type HostEvents, type Hosts, type TermBackend } from './termClient'
 import { hostDir, type Snapshot } from './termProtocol'
 import type { SpawnPty } from './termCore'
@@ -37,7 +39,12 @@ import type { SpawnPty } from './termCore'
 // lastOutput and paste tell the answer typing whether the CLI waits for input and takes bracketed paste.
 // screen: what the terminal shows now (termScreen.ts), for the typing check's menu test.
 // fg: the program in front, as the backend last read it. backend: where the shell runs.
-type Live = TermInfo & { buffer: string; seq: number; key: string; shell: string; lastOutput: number; paste: boolean; fg: string; bins: string[]; screen: Screen; backend: TermBackend }
+// asking: the screen shows a menu of the CLI's own that waits for the person (askingTimer looks once
+// the output rests). topic: what Claude Code calls its conversation, from the terminal's title.
+type Live = TermInfo & {
+  buffer: string; seq: number; key: string; shell: string; lastOutput: number; paste: boolean; fg: string; bins: string[]; screen: Screen; backend: TermBackend
+  topic: string; askingTimer: ReturnType<typeof setTimeout> | null
+}
 
 const BUFFER_MAX = 256 * 1024
 const terms = new Map<string, Live>()
@@ -76,6 +83,16 @@ export function typingTarget(key: string): TypingTarget | undefined {
   }
 }
 
+// The agents' terminals that run now (lastTerminals.ts), without the plain shells.
+export const agentTerminals = (): { key: string; cwd: string; agent: string; title: string }[] =>
+  [...terms.values()].filter(one => one.alive && (one.claude || one.agent)).map(one => ({ key: one.key, cwd: one.cwd, agent: one.agent || 'claude', title: one.title }))
+
+let onClosed: (key: string) => void = () => undefined
+// The person closed a terminal: it did not just end.
+export function onTerminalClosed(listener: (key: string) => void): void {
+  onClosed = listener
+}
+
 export function onTerminalsChange(listener: () => void): () => void {
   changeListeners.add(listener)
   return () => changeListeners.delete(listener)
@@ -103,12 +120,46 @@ function output(term: Live, data: string): void {
   term.paste = pasteModeAfter(term.paste, data)
   term.screen.write(data)
   send('term:data', { id: term.id, data, seq: term.seq })
+  lookForMenu(term)
+}
+
+// A menu of the CLI's own on the screen (whether the folder is trusted, a permission) waits for the
+// person: told to the page when it comes up and when it goes, for the sidebar and the session's page.
+const MENU_LOOK_MS = 400
+function lookForMenu(term: Live): void {
+  if (term.askingTimer || !(term.claude || term.agent)) return
+  term.askingTimer = setTimeout(() => {
+    term.askingTimer = null
+    if (terms.get(term.id) !== term) return
+    // A spinner over the menu's place keeps printing: looked at again once it rests.
+    setAsking(term, term.alive ? menuAsks(term.screen.rows()) : null)
+  }, MENU_LOOK_MS)
+  term.askingTimer.unref?.()
+}
+function setAsking(term: Live, asking: TermAsking | null): void {
+  if ((term.asking ?? null) === asking) return
+  term.asking = asking ?? undefined
+  send('term:asking', { id: term.id, asking })
+}
+
+// The name Claude Code gives its conversation, for the session in this terminal.
+let onTopic: (key: string, topic: string) => void = () => undefined
+export function onTerminalTopic(listener: (key: string, topic: string) => void): void {
+  onTopic = listener
+}
+function titled(id: string, title: string): void {
+  const term = terms.get(id)
+  const topic = term?.claude ? topicOfTitle(title) : ''
+  if (!term || !topic || topic === term.topic) return
+  term.topic = topic
+  onTopic(term.key, topic)
 }
 
 function ended(term: Live, exitCode: number | null): void {
   if (!term.alive) return
   term.alive = false
   term.exitCode = exitCode
+  setAsking(term, null)
   send('term:exit', { id: term.id, exitCode })
   changed()
 }
@@ -145,7 +196,7 @@ function killLocal(): void {
 }
 
 function info(t: Live): TermInfo {
-  return { id: t.id, project: t.project, cwd: t.cwd, title: t.title, claude: t.claude, alive: t.alive, exitCode: t.exitCode, agent: t.agent }
+  return { id: t.id, project: t.project, cwd: t.cwd, title: t.title, claude: t.claude, alive: t.alive, exitCode: t.exitCode, agent: t.agent, ...(t.asking ? { asking: t.asking } : {}) }
 }
 
 let send: (channel: string, payload: unknown) => void = () => undefined
@@ -161,6 +212,12 @@ export type TermStart = {
   title: string // without the number a second terminal of the project gets
   claude?: boolean
   agent?: string
+  // Already a name of its own (a first instruction, a past conversation): no number is added.
+  named?: boolean
+  // A first instruction its line could not carry (src/main/firstPrompt.ts).
+  later?: string
+  // A command left at a shell's prompt, not run: the person reads it and presses Enter.
+  typed?: string
   // The program names that mean the terminal's CLI is in front, the only time answers are typed.
   bins?: string[]
   // Env vars for the shell and the command typed into it once it starts. They may name
@@ -170,14 +227,21 @@ export type TermStart = {
 
 let browserScript = ''
 
+let holdPrompt: (key: string, claude: boolean, text: string) => void = () => undefined
+export function onLaterPrompt(listener: (key: string, claude: boolean, text: string) => void): void {
+  holdPrompt = listener
+}
+
 // A `+ Claude` terminal opened by the app itself (a scheduled prompt with no session to go
 // to); set once the terminal handlers are registered.
-// `more`: a conversation to go on with (an id, or CONTINUE_LAST) and the account to run on.
-export let openClaudeIn: (cwd: string, more?: { resume?: string; account?: number }) => TermInfo | { error: string } = () => ({ error: 'terminals not ready' })
+// `more`: a conversation to go on with (an id, or CONTINUE_LAST), the account to run on, the ccr
+// slot, the first instruction, and a name for the terminal.
+export type ClaudeStart = { cols?: number; rows?: number; slot?: number; resume?: string; account?: number; prompt?: string; title?: string }
+export let openClaudeIn: (cwd: string, more?: ClaudeStart) => TermInfo | { error: string } = () => ({ error: 'terminals not ready' })
 
 // A login shell in the folder, the way every dock terminal starts.
 export function openTerminal(start: TermStart): TermInfo | { error: string } {
-  const folder = start.cwd.startsWith('~/') ? homedir() + start.cwd.slice(1) : start.cwd
+  const folder = start.cwd === '~' || start.cwd.startsWith('~/') ? homedir() + start.cwd.slice(1) : start.cwd
   if (!folder || !existsSync(folder)) return { error: t('term.noFolder', { path: start.cwd }) }
   const shell = loginShell()
   const id = `t${++seq}`
@@ -197,12 +261,14 @@ export function openTerminal(start: TermStart): TermInfo | { error: string } {
     ...prepared.env,
   }
   const project = projectName(folder)
-  const same = [...terms.values()].filter(one => one.project === project).length
+  // Numbered from the second of the same name in the project.
+  const same = start.named ? 0 : [...terms.values()].filter(one => one.project === project && (one.title === start.title || one.title.startsWith(`${start.title} `))).length
   const title = `${start.title}${same > 0 ? ` ${same + 1}` : ''}`
   const backend = hosts ?? local
   const term: Live = {
     id, project, cwd: folder, title, claude: start.claude === true, agent: start.agent, alive: true, exitCode: null,
-    buffer: '', seq: 0, key, shell: shell.file, lastOutput: Date.now(), paste: false, fg: '', bins: start.bins ?? [], screen: createScreen(cols, rows), backend,
+    buffer: '', seq: 0, key, shell: shell.file, lastOutput: Date.now(), paste: false, fg: '', bins: start.bins ?? [], screen: createScreen(cols, rows, one => titled(id, one)), backend,
+    topic: '', askingTimer: null,
   }
   terms.set(id, term)
   const meta = { project, cwd: folder, title, claude: term.claude, agent: start.agent, shell: shell.file, bins: term.bins, account: accountRuns.get(key)?.account }
@@ -214,6 +280,8 @@ export function openTerminal(start: TermStart): TermInfo | { error: string } {
   })
   // Sent after the spawn, which it follows to the host.
   if (prepared.line) backend.write(key, `${prepared.line}\r`)
+  else if (start.typed) backend.write(key, start.typed.replace(/[\u0000-\u001f\u007f]+/g, ' '))
+  if (start.later) holdPrompt(key, term.claude, start.later)
   changed()
   return info(term)
 }
@@ -224,14 +292,15 @@ const HOST_LOG = join(homedir(), '.claude-ide', 'termhost.log')
 // is now, and the typing target its session's answers go to (agentDelivery.ts).
 function restored(snapshot: Snapshot, backend: TermBackend): void {
   const id = `t${++seq}`
-  const screen = createScreen(snapshot.cols, snapshot.rows)
+  const screen = createScreen(snapshot.cols, snapshot.rows, one => titled(id, one))
   screen.write(snapshot.screen)
   const { meta } = snapshot
   terms.set(id, {
     id, project: meta.project, cwd: meta.cwd, title: meta.title, claude: meta.claude, agent: meta.agent, alive: snapshot.alive, exitCode: snapshot.exitCode,
     buffer: snapshot.screen, seq: 0, key: snapshot.id, shell: meta.shell, lastOutput: snapshot.lastOutput, paste: pasteModeAfter(false, snapshot.screen),
-    fg: snapshot.fg, bins: meta.bins, screen, backend,
+    fg: snapshot.fg, bins: meta.bins, screen, backend, topic: '', askingTimer: null,
   })
+  lookForMenu(terms.get(id)!)
   const run = keptRun(meta, snapshot.alive, snapshot.fg)
   if (run) accountRuns.set(snapshot.id, run)
 }
@@ -282,32 +351,36 @@ export function registerTerminals(ipcMain: Ipc, sendTo: (channel: string, payloa
     if (run) accountRuns.set(key, { agent: 'claude', account: run.id, cwd })
     return run?.env
   }
-  ipcMain.handle('term:open', (_e, cwd: string, claude: boolean, cols: number, rows: number, slot?: number, resume?: string, account?: number): TermInfo | { error: string } => {
-    if (resume !== undefined && (!claude || !resumableId(resume))) return { error: t('term.badResume') }
+  // A login shell, or Claude Code in one. `more`: how Claude Code starts (ClaudeStart).
+  ipcMain.handle('term:open', (_e, cwd: string, claude: boolean, cols: number, rows: number, more: ClaudeStart = {}): TermInfo | { error: string } => {
+    if (more.resume !== undefined && (!claude || !resumableId(more.resume))) return { error: t('term.badResume') }
+    if (!claude) return openTerminal({ cwd, cols, rows, title: more.title || t('term.shell'), typed: more.prompt })
+    return openClaudeIn(cwd, { ...more, cols, rows })
+  })
+  openClaudeIn = (cwd, more = {}) => {
+    const said = typeof more.prompt === 'string' ? more.prompt.trim() : ''
+    const given = firstPromptArgs(CLAUDE, said, loginShell().file)
+    const named = (typeof more.title === 'string' && more.title.trim()) || nameOfPrompt(said)
+    const account = Number.isInteger(more.account) ? more.account : undefined
     return openTerminal({
       cwd,
-      cols,
-      rows,
-      claude,
-      title: claude ? 'claude' : t('term.shell'),
-      prepare: key =>
-        claude
-          ? { env: claudeAccount(key, cwd, Number.isInteger(account) ? account : undefined), line: `${claudeLine(claudeLauncher(), shellWord(modDir()), slot, ccrPaths().count)}${resume ? ` --resume ${resume}` : ''}` }
-          : {},
-    })
-  })
-  openClaudeIn = (cwd, more = {}) =>
-    openTerminal({
-      cwd,
-      cols: 100,
-      rows: 30,
+      cols: more.cols ?? 100,
+      rows: more.rows ?? 30,
       claude: true,
-      title: 'claude',
-      prepare: key => ({
-        env: claudeAccount(key, cwd, more.account),
-        line: `${claudeLine(claudeLauncher(), shellWord(modDir()), undefined, ccrPaths().count)}${more.resume === CONTINUE_LAST ? ' --continue' : more.resume && resumableId(more.resume) ? ` --resume ${more.resume}` : ''}`,
-      }),
+      title: named || t('term.newSession'),
+      named: named !== '',
+      later: given ? undefined : said,
+      prepare: key => {
+        const resume = more.resume === CONTINUE_LAST ? ' --continue' : more.resume && resumableId(more.resume) ? ` --resume ${more.resume}` : ''
+        // The first instruction last: after -- everything is words of it.
+        const words = given ? ` ${given.words}` : ''
+        return {
+          env: { ...claudeAccount(key, cwd, account), ...given?.env },
+          line: `${claudeLine(claudeLauncher(), shellWord(modDir()), more.slot, ccrPaths().count)}${resume}${words}`,
+        }
+      },
     })
+  }
 
   ipcMain.handle('term:buffer', (_e, id: string) => {
     const t = terms.get(id)
@@ -316,6 +389,12 @@ export function registerTerminals(ipcMain: Ipc, sendTo: (channel: string, payloa
   ipcMain.on('term:write', (_e, id: string, data: string) => {
     const t = terms.get(id)
     if (t?.alive) t.backend.write(t.key, data)
+  })
+  // The person trusts the folder the CLI asks about (trustAnswer.ts). false: it has to be picked by hand.
+  ipcMain.handle('term:trust', (_e, id: string): boolean | Promise<boolean> => {
+    const t = terms.get(id)
+    if (!t?.alive) return false
+    return answerTrust({ rows: () => (t.alive ? t.screen.rows() : []), write: data => t.alive && t.backend.write(t.key, data) })
   })
   ipcMain.on('term:resize', (_e, id: string, cols: number, rows: number) => {
     const t = terms.get(id)
@@ -330,8 +409,10 @@ export function registerTerminals(ipcMain: Ipc, sendTo: (channel: string, payloa
     if (!t) return false
     void t.backend.kill(t.key)
     t.alive = false
+    if (t.askingTimer) clearTimeout(t.askingTimer)
     t.screen.dispose()
     terms.delete(id)
+    onClosed(t.key)
     changed()
     return true
   })

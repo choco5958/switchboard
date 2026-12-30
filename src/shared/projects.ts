@@ -1,5 +1,6 @@
 import type { BridgeState, Session, Task } from './types'
 import { t } from './i18n/index.ts'
+import { WORK_FOLDERS_KEY, homeOf, workFolders } from './workFolders.ts'
 
 // Projects for the sidebar switcher and the per-project view. A project is a
 // folder; its name is the folder's last part, the same name the bridge gives a
@@ -142,7 +143,8 @@ export function foldedAll(closed: readonly string[], listed: readonly string[], 
 export function projectsOf(state: BridgeState, saved: SavedProject[]): ProjectInfo[] {
   const cwd = new Map<string, string>()
   for (const p of saved) cwd.set(p.name, p.cwd)
-  for (const s of state.sessions) if (!cwd.has(s.project) || !cwd.get(s.project)) cwd.set(s.project, s.cwd)
+  const apart = workFolders(state.settings[WORK_FOLDERS_KEY])
+  for (const s of state.sessions) if (!cwd.has(s.project) || !cwd.get(s.project)) cwd.set(s.project, homeOf(apart, s.cwd))
   for (const t of state.tasks) if (!cwd.has(t.project)) cwd.set(t.project, '')
   const list = [...cwd].map(([name, folder]) => ({
     name,

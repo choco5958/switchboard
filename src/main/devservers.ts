@@ -10,6 +10,7 @@ import type { DevGit, DevResult, DevStatus, DevTarget } from '../shared/types'
 import { appendLines, longCommand, portOf, runProblem } from '../shared/devtargets'
 import { terminalEnv } from '../shared/projects'
 import { killStale, removePid, stopGroup, writePid } from './procgroups'
+import { localPages } from './localPages'
 import { t } from '../shared/i18n'
 import { loginShell } from './shell'
 import { commandKey, loadApproved, saveApproved } from './approvedCommands'
@@ -237,6 +238,7 @@ export function registerDevServers(ipcMain: Ipc, onChange: (event: { id: string 
       responding,
     }
   })
+  ipcMain.handle('dev:localPages', (_e, ports: unknown) => localPages(ports))
   ipcMain.handle('dev:log', (_e, id: string): string[] => {
     const one = servers.get(id)
     if (!one) return []

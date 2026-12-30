@@ -13,10 +13,10 @@ export type HookAsk = { tool: string; summary: string; complete: boolean; cwd: s
 // 'ask': nothing decided, and the CLI asks in its terminal as it would without the hook.
 export type HookAnswer = { answer: 'allow' | 'deny' | 'ask'; message: string }
 // What else a CLI's hooks tell the run's server (docs/에이전트-대등하게.md): a turn starts (the
-// person's prompt went in), a tool starts or ends, a turn ends with its last answer (`answer`, or
+// person's prompt went in, `prompt` where the CLI hands it over), a tool starts or ends, a turn ends with its last answer (`answer`, or
 // the CLI's transcript to read it from).
 export type HookEvent =
-  | { kind: 'turnStart' }
+  | { kind: 'turnStart'; prompt?: string }
   | { kind: 'toolStart' }
   | { kind: 'toolEnd' }
   | { kind: 'turnEnd'; answer: string; transcript?: string; aborted?: boolean }
@@ -55,12 +55,16 @@ export type HookAdapter = {
   eventReply?: (event: HookEvent, reply: HookEventReply) => string
 }
 
+// The start of a turn, with the beginning of the prompt when the CLI's input has it: the session is
+// named by it (src/shared/sessionName.ts).
+const turnStart = (prompt: unknown): HookEvent => ({ kind: 'turnStart', ...(text(prompt).trim() ? { prompt: text(prompt).slice(0, 4000) } : {}) })
+
 // Claude Code's hook names, which Codex and Qwen use too: the person's prompt, a tool's start and
 // end, and the end of the turn with its last answer (learn.chatgpt.com/docs/hooks; Qwen Code 0.26.7,
 // tested).
 function claudeStyleEvent(input: Json): HookEvent | null {
   const name = text(input.hook_event_name)
-  if (name === 'UserPromptSubmit') return { kind: 'turnStart' }
+  if (name === 'UserPromptSubmit') return turnStart(input.prompt)
   if (name === 'PreToolUse') return { kind: 'toolStart' }
   if (name === 'PostToolUse' || name === 'PostToolUseFailure') return { kind: 'toolEnd' }
   if (name === 'Stop') return { kind: 'turnEnd', answer: text(input.last_assistant_message) }
@@ -176,7 +180,7 @@ const copilot: HookAdapter = {
   // (its last assistant.message, copilotAnswer below). userPromptSubmitted takes no added context.
   event: input => {
     const name = text(input.hookName)
-    if (name === 'userPromptSubmitted') return { kind: 'turnStart' }
+    if (name === 'userPromptSubmitted') return turnStart(input.prompt)
     if (name === 'preToolUse') return { kind: 'toolStart' }
     if (name === 'postToolUse' || name === 'postToolUseFailure') return { kind: 'toolEnd' }
     if (name === 'agentStop') return { kind: 'turnEnd', answer: '', transcript: text(input.transcriptPath), aborted: text(input.stopReason) === 'abort' }
@@ -263,7 +267,7 @@ const crush: HookAdapter = {
   // TurnStart takes no added context.
   event: input => {
     const name = text(input.hook_event_name)
-    if (name === 'TurnStart') return { kind: 'turnStart' }
+    if (name === 'TurnStart') return turnStart(input.prompt)
     if (name === 'PreToolUse') return { kind: 'toolStart' }
     if (name === 'PostToolUse' || name === 'PostToolUseFailure') return { kind: 'toolEnd' }
     if (name === 'TurnEnd') return { kind: 'turnEnd', answer: text(input.last_assistant_message) }
@@ -280,7 +284,7 @@ const gemini: HookAdapter = {
   reply: () => '',
   event: input => {
     const name = text(input.hook_event_name)
-    if (name === 'BeforeAgent') return { kind: 'turnStart' }
+    if (name === 'BeforeAgent') return turnStart(input.prompt)
     if (name === 'BeforeTool') return { kind: 'toolStart' }
     if (name === 'AfterTool') return { kind: 'toolEnd' }
     if (name === 'AfterAgent') return { kind: 'turnEnd', answer: text(input.prompt_response) }

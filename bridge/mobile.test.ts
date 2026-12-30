@@ -590,7 +590,7 @@ describe('a paired phone', () => {
     return new Response(null, { status: 201 })
   }) as unknown as typeof fetch
   const tailscale = fakeTailscale()
-  const bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { appKey: APP_KEY, tailscale: '/bin/tailscale', tailscaleRun: tailscale.run, fetch: fakeFetch })
+  const bridge = createBridge(join(dir, 'ide.db'), 'ko-KR', { appKey: APP_KEY, settleMs: 40, tailscale: '/bin/tailscale', tailscaleRun: tailscale.run, fetch: fakeFetch })
   let port = 0
   let phone = { id: 0, key: '' }
 
@@ -692,6 +692,31 @@ describe('a paired phone', () => {
     assert.equal((await ask('POST', '/outbox', { sessionId: 'ph1', text: '휴대폰에서 보냄' })).status, 200)
   })
 
+  test('the sessions come with the names and words the app has, and what a finished one said', async () => {
+    await call('POST', '/sessions', { id: 'ph-say', cwd: '/w/phone-say' })
+    await call('POST', '/sessions/name', { sessionId: 'ph-say', name: '로그인 고치기' })
+    const stream = request({ socketPath, path: '/deliveries?session=ph-say', headers: { 'x-switchboard-app': APP_KEY } }, res => res.resume())
+    stream.on('error', () => undefined)
+    stream.end()
+    const row = async () => (await ask('GET', '/mobile/view')).json.sessions.find((s: { id: string }) => s.id === 'ph-say')
+    const until = async (state: string) => {
+      for (let i = 0; i < 100 && (await row())?.state !== state; i++) await new Promise(resolve => setTimeout(resolve, 20))
+      return row()
+    }
+    assert.equal((await until('idle')).name, '로그인 고치기')
+    await call('POST', '/sessions/activity', { sessionId: 'ph-say', state: 'working', openTools: 0 })
+    assert.match((await until('working')).word, /^일하는 중/)
+    await call('POST', '/sessions/activity', { sessionId: 'ph-say', state: 'idle', openTools: 0, said: '고쳤습니다. token=abcdef123456', aborted: false })
+    const done = await until('done')
+    assert.deepEqual([done.said, /끝남$/.test(done.word)], ['고쳤습니다. token=***', true])
+    const q = (await call('POST', '/questions', { sessionId: 'ph-say', question: '배포할까요?', options: [{ key: 'A', label: '네' }] })).json
+    const view = (await ask('GET', '/mobile/view')).json
+    assert.deepEqual([(await until('ask')).word, view.questions.find((one: { id: number }) => one.id === q.id).name], ['답할 것', '로그인 고치기'])
+    await call('POST', `/questions/${q.id}/answer`, { choice: 'A', memo: '' })
+    stream.destroy()
+    assert.equal((await until('ended')).word, '종료')
+  })
+
   test('anything else, a request sent again, an old one or a forged one is refused', async () => {
     assert.equal((await ask('POST', '/settings', { key: 'lang', value: 'en' })).status, 403)
     assert.equal((await ask('POST', '/mobile/pair', { name: 'x' })).status, 403)
@@ -764,9 +789,9 @@ describe('a paired phone', () => {
     decipher.setAuthTag(sealed.subarray(-16))
     const plain = Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()])
     const message = JSON.parse(plain.subarray(0, -1).toString())
-    assert.equal(message.title, '결정 질문: push-app')
+    assert.equal(message.title, '질문: push-app')
     assert.equal(message.body, '배포할까요?')
-    assert.equal(message.tab, 'decisions')
+    assert.equal(message.tab, 'answer')
     assert.equal((await ask('POST', '/push', { subscription: null })).json.on, false)
   })
 

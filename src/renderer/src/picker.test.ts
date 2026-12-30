@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { CANCEL_PREFIX, CaptureLimiter, EXIT_PREFIX, PICK_PREFIX, SAVE_PREFIX, TOGGLE_PREFIX, crumbsOf, makeNonce, parseMessage, pickerSource, type CrumbNode } from './picker'
+import { CANCEL_PREFIX, CaptureLimiter, EXIT_PREFIX, PICK_PREFIX, SAVE_PREFIX, TOGGLE_PREFIX, crumbsOf, makeNonce, parseMessage, pickerLook, pickerSource, type CrumbNode } from './picker'
 import { setLang } from '../../shared/i18n'
 
 const node = (tag: string, over: Partial<CrumbNode> = {}): CrumbNode => ({ tag, role: '', type: '', label: '', heading: '', cls: '', text: '', ...over })
@@ -54,6 +54,16 @@ test('the injected source is valid JavaScript and carries the breadcrumb functio
   expect(source).toContain('무엇을 바꾸면 좋을지 적으세요')
   expect(source).toContain('"abc123"')
   expect(source).not.toContain('console.log(')
+})
+
+test('the popover takes its colours from the theme: every token it draws with is handed over', () => {
+  const style = pickerSource('n').match(/<style>([\s\S]*?)<\/style>/)![1]!
+  const used = [...new Set([...style.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(m => m[1]!))].sort()
+  const given = pickerLook(name => ` ${name}-value`)
+  expect(used).toEqual(Object.keys(given).sort())
+  expect(given['--text']).toBe('--text-value')
+  expect(style).not.toMatch(/#[0-9a-f]{3}/i)
+  expect(pickerLook(() => '')).toEqual({})
 })
 
 test('a nonce is 32 hex characters and new each time', () => {

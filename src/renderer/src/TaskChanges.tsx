@@ -5,7 +5,7 @@ import { t } from '../../shared/i18n'
 import { clock } from './model'
 import { composing } from './ime'
 import { useToast } from './parts'
-import { Button, Dialog, cx } from './ui'
+import { Button, Dialog, IconButton, cx } from './ui'
 
 const ROWS_STEP = 1500
 
@@ -33,10 +33,16 @@ function Code({ side }: { side: DiffSide }) {
   )
 }
 
-// What changed since the task was registered, or in a node's worktree since it left the main
-// branch: the files at the left, the picked one before and after at the right. A press on a line
-// writes a request about it to the task's session.
-export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClose }: { taskId: number; nodeId?: number; sessionId: string; taskTitle: string; live: boolean; onClose: () => void }) {
+// What changed code is about: a task since it was registered, a node's worktree since it left the
+// main branch, or a session since its first instruction. The bridge's path, open for more of a query.
+export const taskChangesPath = (taskId: number, nodeId?: number) => `/tasks/${taskId}/changes?${nodeId === undefined ? '' : `node=${nodeId}&`}`
+export const sessionChangesPath = (sessionId: string) => `/sessions/changes?session=${encodeURIComponent(sessionId)}&`
+
+type Note = { path: string; side: 'old' | 'now'; at: DiffSide; text: string }
+
+// The files that changed at the left, the picked one before and after at the right. A press on a
+// line writes a request about it; several are kept and go to the session as one message.
+export function TaskChanges({ from, of = 'task', sessionId, taskTitle, live, onClose }: { from: string; of?: 'task' | 'node' | 'session'; sessionId: string; taskTitle: string; live: boolean; onClose: () => void }) {
   const toast = useToast()
   const [changes, setChanges] = useState<Changes | null>(null)
   const [error, setError] = useState('')
@@ -46,13 +52,13 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
   const [limit, setLimit] = useState(ROWS_STEP)
   const [line, setLine] = useState<{ side: 'old' | 'now'; at: DiffSide } | null>(null)
   const [text, setText] = useState('')
+  const [notes, setNotes] = useState<Note[]>([])
   const close = useRef<HTMLButtonElement>(null)
-  const node = nodeId === undefined ? '' : `node=${nodeId}&`
 
   useEffect(() => {
     let current = true
     setError('')
-    void window.ide.bridge('GET', `/tasks/${taskId}/changes?${node}`).then(reply => {
+    void window.ide.bridge('GET', from).then(reply => {
       if (!current) return
       if (!reply.ok) return setError(String(reply.json.error ?? reply.status))
       const next = reply.json as unknown as Changes
@@ -62,7 +68,7 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
     return () => {
       current = false
     }
-  }, [taskId, node, round])
+  }, [from, round])
 
   useEffect(() => {
     setPatch(null)
@@ -71,7 +77,7 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
     if (!changes || !picked || picked.binary) return
     let current = true
     const query = new URLSearchParams({ base: changes.base, now: changes.now, path: picked.path, from: picked.from ?? '' })
-    void window.ide.bridge('GET', `/tasks/${taskId}/changes?${node}${query}`).then(reply => {
+    void window.ide.bridge('GET', `${from}${query}`).then(reply => {
       if (!current) return
       if (!reply.ok) return setError(String(reply.json.error ?? reply.status))
       setPatch(reply.json as { patch: string; cut: boolean })
@@ -79,15 +85,24 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
     return () => {
       current = false
     }
-  }, [changes, picked, taskId, node])
+  }, [changes, picked, from])
 
   const rows = useMemo(() => (patch ? diffRows(patch.patch) : []), [patch])
   const pick = (side: 'old' | 'now', at: DiffSide) => setLine(was => (was?.side === side && was.at.n === at.n ? null : { side, at }))
+  // The request being written, with the ones kept before it.
+  const written = (): Note[] => (line && picked && text.trim() ? [...notes, { path: line.side === 'old' ? (picked.from ?? picked.path) : picked.path, side: line.side, at: line.at, text: text.trim() }] : notes)
+  const keep = () => {
+    setNotes(written())
+    setText('')
+    setLine(null)
+  }
   const send = async () => {
-    if (!line || !picked || !changes || !text.trim()) return
-    const reply = await window.ide.send(sessionId, codePrompt(changes.top, line.side === 'old' ? (picked.from ?? picked.path) : picked.path, line.side, line.at, text.trim()), '코드 코멘트', taskTitle)
+    const all = written()
+    if (!changes || all.length === 0) return
+    const reply = await window.ide.send(sessionId, all.map(n => codePrompt(changes.top, n.path, n.side, n.at, n.text)).join('\n\n'), '코드 코멘트', taskTitle)
     if (!reply.ok) return toast(t('changes.sendFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
     toast(t(live ? 'changes.sent' : 'changes.sentLater'))
+    setNotes([])
     setText('')
     setLine(null)
   }
@@ -112,11 +127,11 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
 
   const note = !changes
     ? ''
-    : nodeId !== undefined
+    : of === 'node'
       ? t('changes.sinceFork')
       : changes.until
         ? t('changes.between', { from: clock(changes.since ?? 0), to: clock(changes.until) })
-        : t('changes.since', { from: clock(changes.since ?? 0) })
+        : t(of === 'session' ? 'changes.sessionSince' : 'changes.since', { from: clock(changes.since ?? 0) })
   return (
     <Dialog label={t('changes.title')} onClose={onClose} initial={close} className="changes" scrimClassName="changes-scrim">
       <div className="card-head">
@@ -192,10 +207,32 @@ export function TaskChanges({ taskId, nodeId, sessionId, taskTitle, live, onClos
                     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !composing(event)) void send()
                   }}
                 />
-                <Button size="sm" variant="primary" disabled={!text.trim()} onClick={() => void send()}>{t('changes.send')}</Button>
+                <span className="changes-send">
+                  <Button size="sm" disabled={!text.trim()} title={t('changes.keepTitle')} onClick={keep}>
+                    {t('changes.keep')}
+                  </Button>
+                  <Button size="sm" variant="primary" disabled={!text.trim()} onClick={() => void send()}>
+                    {t('changes.send')}
+                  </Button>
+                </span>
               </div>
             ) : (
-              rows.length > 0 && <p className="quiet small changes-hint">{t('changes.hint')}</p>
+              notes.length === 0 && rows.length > 0 && <p className="quiet small changes-hint">{t('changes.hint')}</p>
+            )}
+            {notes.length > 0 && !line && (
+              <div className="changes-kept">
+                <ul>
+                  {notes.map((n, i) => (
+                    <li key={`${n.path}:${n.side}:${n.at.n}:${i}`}>
+                      <span className="quiet">{`${n.path.slice(n.path.lastIndexOf('/') + 1)}:${n.at.n}`}</span> <span>{n.text}</span>
+                      <IconButton icon="close" size="sm" label={t('changes.dropNote')} onClick={() => setNotes(list => list.filter((_, at) => at !== i))} />
+                    </li>
+                  ))}
+                </ul>
+                <Button size="sm" variant="primary" onClick={() => void send()}>
+                  {t('changes.sendAll', { n: notes.length })}
+                </Button>
+              </div>
             )}
           </div>
         </div>

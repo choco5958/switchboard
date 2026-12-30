@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { DevStatus } from '../../shared/types'
 import { makeTarget } from '../../shared/devtargets'
-import { failureReason, openAction, sendable, sessionFor, whereTo, type OpenEvent } from './debugStore'
+import { failureReason, openAction, sendable, sessionFor, type OpenEvent } from './debugStore'
 
 const s = (id: string, project: string, cwd = `/p/${project}`) => ({ id, project, cwd })
 const sessions = [s('a1', 'app'), s('b1', 'billing'), s('a2', 'app')]
@@ -18,12 +18,6 @@ test('the default session: the chosen one while sendable, else the newest sendab
   expect(sessionFor('b1', sessions, 'app', null)?.id).toBe('a1')
   expect(sessionFor('a1', sessions, null, ['a2'])?.id).toBe('a2')
   expect(sessionFor('', sessions, 'billing', ['a1'])).toBeUndefined()
-})
-
-test('where a message goes, naming the same folder when it is the target\'s repo', () => {
-  const target = makeTarget({ name: 'x', description: '', repo: '/p/app/', command: 'c', url: '127.0.0.1:1' }, 't')
-  expect(whereTo(s('a1234567890', 'app'), target)).toBe('이 저장소의 세션 a1234567 (같은 폴더)')
-  expect(whereTo(s('b1234567890', 'billing'))).toBe('billing의 세션 b1234567')
 })
 
 test('load failures in words', () => {

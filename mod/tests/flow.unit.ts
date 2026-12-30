@@ -125,16 +125,16 @@ test('the progress bar fills by finished nodes', () => {
 test('counters and the subagent line', () => {
   const counts = countsOf(snapshot)
   assert.deepEqual(counts, { running: 1, completed: 1, waitingTasks: 1, decisions: 2 })
-  assert.equal(countsLine(counts), '실행 1  완료 1  작업 대기 1  결정 2')
+  assert.equal(countsLine(counts), '진행 중 1  완료 1  기다리는 작업 1  질문 2')
   assert.equal(agentLine(snapshot.agents), '▸ 서브에이전트 2개 (끝난 1개 포함)')
   assert.equal(agentLine(snapshot.agents, true), '▾ 서브에이전트 2개 (끝난 1개 포함)')
   assert.deepEqual(
     countChips(counts).map(c => [c.label, c.color]),
     [
-      ['실행 1', 'warning'],
+      ['진행 중 1', 'warning'],
       ['완료 1', 'success'],
-      ['작업 대기 1', 'suggestion'],
-      ['결정 2', 'claude'],
+      ['기다리는 작업 1', 'suggestion'],
+      ['질문 2', 'claude'],
     ],
   )
 })
@@ -182,8 +182,8 @@ test('a row gives the left text way first', () => {
 test('the local summary has a line per task and one for the session', () => {
   const lines = summaryLines(snapshot)
   assert.equal(lines.length, 3)
-  assert.match(lines[0]!, /^#12 정답지 고도화: 작업 단계, 하는 중, 노드 1\/5 끝, 지금 고도화 구현, 다음 원문 읽기, 실패 배포$/)
-  assert.equal(lines[2], '작업 2개, 결정 대기 2건, 서브에이전트 실행 1개, 완료 1개')
+  assert.match(lines[0]!, /^#12 정답지 고도화: 구현 단계, 진행 중, 할 일 1\/5 끝, 지금 고도화 구현, 다음 원문 읽기, 실패 배포$/)
+  assert.equal(lines[2], '작업 2개, 답할 질문 2개, 진행 중인 서브에이전트 1개, 완료 1개')
 })
 
 function node(key: string, after: string[], status = '대기', extra: Partial<FlowNode> = {}): FlowNode {
@@ -219,7 +219,7 @@ test('the graph wraps its columns to the width', () => {
 
 test('a node box holds kind and title, then owner and status', () => {
   const nodes = snapshot.nodes
-  assert.deepEqual(nodeBox(nodes[0]!, nodes, 24), ['✓ 구현 IR 추출', '서브에이전트, 끝'])
+  assert.deepEqual(nodeBox(nodes[0]!, nodes, 24), ['✓ 구현 IR 추출', '서브에이전트, 완료'])
   // "서브에이전트" is wide: at 24 cells the round is cut.
   assert.deepEqual(nodeBox(nodes[1]!, nodes, 24), ['● 구현 고도화 구현', '서브에이전트, 지금, 2회…'])
   assert.deepEqual(nodeBox(nodes[1]!, nodes, 28), ['● 구현 고도화 구현', '서브에이전트, 지금, 2회차'])
@@ -254,8 +254,8 @@ test('subagent rows drop the node prefix and keep running ones first', () => {
   assert.equal(agentTitle('[정답지 고도화::b] 검수'), '검수')
   assert.equal(agentTitle('추출'), '추출')
   assert.equal(agentTitle('[정답지 고도화::b]'), '[정답지 고도화::b]')
-  assert.equal(agentStatusText('running'), '실행 중')
-  assert.equal(agentStatusText('completed'), '끝')
+  assert.equal(agentStatusText('running'), '진행 중')
+  assert.equal(agentStatusText('completed'), '완료')
   assert.equal(agentStatusText('odd'), 'odd')
   const agents = [agent('a', 'completed', 1), agent('b', 'running', 2), agent('c', 'completed', 3)]
   assert.deepEqual(agentRows(agents, false).map(a => a.id), ['b'])
@@ -286,17 +286,17 @@ test('a transcript reads as one line per step, the last ones kept', () => {
 })
 
 test('the band names what runs and what waits, within the width', () => {
-  assert.equal(bandText(snapshot, 200), '실행 중 1, 정답지 고도화: 재채점, 결정 대기 2')
+  assert.equal(bandText(snapshot, 200), '진행 중 1, 정답지 고도화: 재채점, 답할 질문 2')
   const many = {
     ...snapshot,
     tasks: [1, 2, 3].map(i => ({ ...snapshot.tasks[0]!, id: i, title: `작업 ${i}`, now: '고치는 중' })),
   }
   const line = bandText(many, 50)
   assert.ok(cells(line) <= 50)
-  assert.match(line, /^실행 중 1, 작업 1: 고치는 중, 외 2, 결정 대기 2$/)
+  assert.match(line, /^진행 중 1, 작업 1: 고치는 중, 외 2, 답할 질문 2$/)
   const quiet = { ...snapshot, agents: [], questions: [], tasks: snapshot.tasks.map(t => ({ ...t, status: '대기' })) }
   assert.equal(bandText(quiet, 80), '')
-  assert.equal(bandText({ ...quiet, questions: snapshot.questions }, 80), '결정 대기 2')
+  assert.equal(bandText({ ...quiet, questions: snapshot.questions }, 80), '답할 질문 2')
 })
 
 test('no dash or middle dot in what the pane shows', () => {

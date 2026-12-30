@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import qrcode from 'qrcode-generator'
-import { agoText, t } from '../../../shared/i18n'
+import { agoText, listed, t } from '../../../shared/i18n'
 import { useToast } from '../parts'
-import { Button, Input, More, Notice, Select, SettingRow, Switch } from '../ui'
+import { Button, Choices, Confirm, Input, MenuItem, More, Notice, Picker, SettingGroup, SettingRow, Switch } from '../ui'
 
 // Settings: phones that open the bridge's phone page (bridge/mobile.ts). Each phone is paired
 // with a QR code that carries its own key; the bridge never hands the key out again, so the
@@ -21,8 +21,8 @@ export function pairLink(base: string, id: number, key: string): string {
 }
 
 const KIND_LABEL = { name: 'mobile.name', https: 'mobile.https', tailscale: 'mobile.tailscale' } as const
+const TAILSCALE_GET = 'https://tailscale.com/download'
 const TAILSCALE_DNS = 'https://login.tailscale.com/admin/dns'
-const REVOKE_ARMED_MS = 4000
 
 // Text with its https links made clickable (they open in the person's browser).
 function LinkedText({ text, className }: { text: string; className?: string }) {
@@ -57,9 +57,15 @@ function QrCode({ text }: { text: string }) {
   )
 }
 
+// Where the phone is used, which decides the address its QR code links to. `wifi`: this network's
+// own addresses, nothing to install, and less allowed from the phone. `anywhere`: Tailscale's HTTPS
+// address, for everything.
+type Where = 'wifi' | 'anywhere'
+
 export function MobileSection() {
   const toast = useToast()
   const [status, setStatus] = useState<Status | null>(null)
+  const [picked, setPicked] = useState<Where | null>(null)
   const [address, setAddress] = useState('')
   const [name, setName] = useState('')
   // `url`: the address this key was paired for, the only one its QR code may link to.
@@ -68,13 +74,7 @@ export function MobileSection() {
   const [loadError, setLoadError] = useState('')
   // A Tailscale failure, kept on screen: its text often names a page to open.
   const [tailscaleError, setTailscaleError] = useState('')
-  // The phone whose Disconnect was pressed once; a few seconds later the button is plain again.
-  const [revoking, setRevoking] = useState<number | null>(null)
-  useEffect(() => {
-    if (revoking === null) return
-    const timer = setTimeout(() => setRevoking(null), REVOKE_ARMED_MS)
-    return () => clearTimeout(timer)
-  }, [revoking])
+  const [revoking, setRevoking] = useState<Device | null>(null)
 
   const load = useCallback(async () => {
     const reply = await window.ide.bridge('GET', '/mobile')
@@ -94,7 +94,10 @@ export function MobileSection() {
     }
   }, [load])
 
-  const chosen = status ? (status.addresses.find(a => a.address === address) ?? status.addresses[0]) : undefined
+  // The way already on, else the one that needs nothing installed.
+  const where: Where = picked ?? (status?.tailscale.served ? 'anywhere' : 'wifi')
+  const addresses = status?.addresses.filter(a => (a.kind === 'https') === (where === 'anywhere')) ?? []
+  const chosen = addresses.find(a => a.address === address) ?? addresses[0]
   // Another address picked (or the list changed under the QR code): that key stays with its own.
   useEffect(() => {
     if (shown && chosen?.url !== shown.url) setShown(null)
@@ -108,16 +111,21 @@ export function MobileSection() {
     return reply
   }
 
-  if (!status) {
-    if (!loadError) return null
-    return (
-      <div className="mobile">
-        <Notice tone="error">
-          <span className="small">{t('mobile.loadFailed', { error: loadError })}</span>
-        </Notice>
-      </div>
+  if (!status)
+    return loadError ? (
+      <Notice
+        tone="error"
+        action={
+          <Button size="sm" onClick={() => void load()}>
+            {t('common.retry')}
+          </Button>
+        }
+      >
+        {t('mobile.loadFailed', { error: loadError })}
+      </Notice>
+    ) : (
+      <p className="quiet">{t('common.loading')}</p>
     )
-  }
   const showing = shown && chosen && shown.url === chosen.url ? shown : null
   // The code goes once it is used, its phone comes with the QR code, or ten minutes pass.
   const codeOpen = showing ? (status.devices.find(d => d.id === showing.id)?.code ?? false) : false
@@ -130,199 +138,197 @@ export function MobileSection() {
       setTailscaleError('')
     } else setTailscaleError(String(reply.json.error ?? reply.status))
   }
-
-  // Disconnecting takes a second press on the same button; it can not be undone from here.
+  const setLan = async (lan: boolean) => {
+    const reply = await post('/mobile', { lan })
+    if (reply.ok) setStatus(reply.json as unknown as Status)
+  }
+  const toggle = async () => {
+    const on = !status.enabled
+    const reply = await post('/mobile', { enabled: on })
+    if (reply.ok) setStatus(s => (s ? { ...s, ...(reply.json as unknown as Status) } : s))
+    if (!on) setShown(null)
+  }
+  const pair = async () => {
+    if (!chosen) return
+    const reply = await post('/mobile/pair', { name: name.trim(), kind: chosen.kind })
+    if (!reply.ok) return
+    // The new phone in the list first, so its open code shows.
+    await load()
+    setAddress(chosen.address)
+    setShown({ ...(reply.json as unknown as { id: number; key: string; code: string }), url: chosen.url })
+    setName('')
+  }
   const revoke = async (device: Device) => {
-    if (revoking !== device.id) return setRevoking(device.id)
-    setRevoking(null)
     const reply = await post(`/mobile/devices/${device.id}/revoke`)
     await load()
     if (reply.ok) toast(t('mobile.revokedDone', { name: device.name }))
   }
+  const kindLabel = (a: Address) => (a.kind === 'lan' ? undefined : t(a.kind === 'https' && status.tailscale.funnel ? 'mobile.httpsFunnel' : KIND_LABEL[a.kind]))
+  const { tailscale } = status
 
   return (
-    <div className="mobile">
-      <SettingRow title={t('mobile.enable')}>
-        <Switch
-          checked={status.enabled}
-          disabled={busy}
-          label={t('mobile.enable')}
-          onChange={async () => {
-            const on = !status.enabled
-            const reply = await post('/mobile', { enabled: on })
-            if (reply.ok) setStatus(s => (s ? { ...s, ...(reply.json as unknown as Status) } : s))
-            if (!on) setShown(null)
-          }}
-        />
-      </SettingRow>
-      {status.enabled && (
-        <p className="small">
-          {status.listening ? t('mobile.listening', { port: status.port }) : status.error ? <span className="error">{t('mobile.error', { error: status.error })}</span> : t('mobile.off')}
-        </p>
+    <>
+      {revoking && (
+        <Confirm title={t('mobile.revokeAsk')} action={t('mobile.revoke')} onConfirm={() => void revoke(revoking)} onClose={() => setRevoking(null)}>
+          <p>
+            <b>{revoking.name}</b>
+          </p>
+          <p>{t('mobile.revokeBody')}</p>
+        </Confirm>
       )}
-      {status.enabled && status.listening && (
-        <>
-          {/* The way that does everything comes first: Tailscale HTTPS. */}
-          <div className="mobile-step">
-            <h3 className="settings-sub">{t('mobile.recommended')}</h3>
-            <p className="quiet small">{t('mobile.recommendedWhy')}</p>
-            {status.tailscale.installed && status.tailscale.domain ? (
-              <div className="mobile-tailscale">
-                <p className="quiet small">{t('mobile.tailscaleHint')}</p>
-                <div className="actions">
-                  <Button
-                    variant={status.tailscale.served ? 'default' : 'primary'}
-                    disabled={busy || (!status.tailscale.served && status.tailscale.busy)}
-                    onClick={() => void setTailscale({ on: !status.tailscale.served })}
-                  >
-                    {status.tailscale.served ? t('mobile.tailscaleOff') : t('mobile.tailscaleOn')}
-                  </Button>
-                </div>
-                {!status.tailscale.served && status.tailscale.busy && <p className="quiet small">{t('mobile.tailscaleBusy')}</p>}
-                {status.tailscale.served && (
-                  <>
-                    <label className="check-row" title={t('mobile.funnelHint')}>
-                      <input type="checkbox" checked={status.tailscale.funnel} disabled={busy} onChange={e => void setTailscale({ on: true, funnel: e.target.checked })} />
-                      {t('mobile.funnel')}
-                    </label>
-                    <p className="quiet small">{t(status.tailscale.funnel ? 'mobile.funnelOnNote' : 'mobile.funnelHint')}</p>
-                    {!status.tailscale.funnelAllowed && !status.tailscale.funnel && (
-                      <p className="quiet small">
-                        {t('mobile.funnelAllowFirst')}{' '}
-                        <a href={status.tailscale.funnelLink} target="_blank" rel="noreferrer">
-                          {t('mobile.funnelAllow')}
-                        </a>
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : status.tailscale.installed ? (
-              <p className="quiet small">
-                {t('mobile.tailscaleLogin')}{' '}
-                <a href={TAILSCALE_DNS} target="_blank" rel="noreferrer">
-                  {t('mobile.tailscaleAdmin')}
-                </a>
-              </p>
-            ) : (
-              <p className="quiet small">
-                {t('mobile.outside')}
-                <More>{t('mobile.outsideMore')}</More>
-              </p>
-            )}
-            {tailscaleError && <LinkedText className="error small" text={tailscaleError} />}
-          </div>
+      <SettingGroup>
+        <SettingRow title={t('mobile.enable')} hint={status.enabled && !status.listening && status.error ? <span className="error">{t('mobile.error', { error: status.error })}</span> : undefined}>
+          <Switch checked={status.enabled} disabled={busy} label={t('mobile.enable')} onChange={() => void toggle()} />
+        </SettingRow>
+      </SettingGroup>
 
-          {(status.addresses.length > 0 || status.lan) && (
-            <div className="mobile-step mobile-pair">
-              <h3 className="settings-sub">{t('mobile.pairTitle')}</h3>
-              {status.addresses.length === 0 ? (
-                // This computer only and no Tailscale HTTPS yet: the button above makes the address.
-                <p className="quiet small">{t('mobile.noAddress')}</p>
+      {status.enabled && status.listening && (
+        <SettingGroup title={t('mobile.where')}>
+          <Choices<Where>
+            label={t('mobile.where')}
+            value={where}
+            onChange={next => {
+              setPicked(next)
+              setShown(null)
+            }}
+            items={[
+              { key: 'wifi', label: t('mobile.whereWifi'), hint: t('mobile.whereWifiHint') },
+              { key: 'anywhere', label: t('mobile.whereAny'), hint: t('mobile.whereAnyHint') },
+            ]}
+          />
+        </SettingGroup>
+      )}
+
+      {status.enabled && status.listening && (
+        <SettingGroup title={t('mobile.pairTitle')}>
+          {where === 'wifi' && (
+            <SettingRow title={t('mobile.lan')} hint={t(status.lan ? 'mobile.firewall' : 'mobile.lanHint')}>
+              <Switch checked={status.lan} disabled={busy} label={t('mobile.lan')} onChange={() => void setLan(!status.lan)} />
+            </SettingRow>
+          )}
+          {where === 'anywhere' && !tailscale.installed && (
+            <SettingRow title={t('mobile.tailscaleNone')} hint={t('mobile.outside')} more={t('mobile.outsideMore')}>
+              <Button size="sm" onClick={() => window.open(TAILSCALE_GET)}>
+                {t('mobile.tailscaleGet')}
+              </Button>
+            </SettingRow>
+          )}
+          {where === 'anywhere' && tailscale.installed && !tailscale.domain && (
+            <SettingRow title={t('mobile.tailscaleNoName')} hint={t('mobile.tailscaleLogin')}>
+              <Button size="sm" onClick={() => window.open(TAILSCALE_DNS)}>
+                {t('mobile.tailscaleAdmin')}
+              </Button>
+            </SettingRow>
+          )}
+          {where === 'anywhere' && tailscale.installed && tailscale.domain && (
+            <>
+              <SettingRow title={t('mobile.tailscaleOn')} hint={t(!tailscale.served && tailscale.busy ? 'mobile.tailscaleBusy' : 'mobile.tailscaleHint')}>
+                <Switch
+                  checked={tailscale.served}
+                  disabled={busy || (!tailscale.served && tailscale.busy)}
+                  label={t('mobile.tailscaleOn')}
+                  onChange={() => void setTailscale({ on: !tailscale.served })}
+                />
+              </SettingRow>
+              {tailscale.served && (
+                <SettingRow
+                  title={t('mobile.funnel')}
+                  hint={
+                    <>
+                      {t(tailscale.funnel ? 'mobile.funnelOnNote' : 'mobile.funnelHint')}
+                      {!tailscale.funnelAllowed && !tailscale.funnel && (
+                        <>
+                          {' '}
+                          {t('mobile.funnelAllowFirst')}{' '}
+                          <a href={tailscale.funnelLink} target="_blank" rel="noreferrer">
+                            {t('mobile.funnelAllow')}
+                          </a>
+                        </>
+                      )}
+                    </>
+                  }
+                >
+                  <Switch checked={tailscale.funnel} disabled={busy} label={t('mobile.funnel')} onChange={() => void setTailscale({ on: true, funnel: !tailscale.funnel })} />
+                </SettingRow>
+              )}
+            </>
+          )}
+          {where === 'anywhere' && tailscaleError && (
+            <div className="setting-block">
+              <LinkedText className="error" text={tailscaleError} />
+            </div>
+          )}
+          {where === 'wifi' && status.lan && addresses.length === 0 && (
+            <div className="setting-block">
+              <p>{t('mobile.noAddress')}</p>
+            </div>
+          )}
+          {chosen && (
+            <div className="setting-block">
+              {addresses.length > 1 && (
+                <div className="form-row">
+                  <span>{t('mobile.address')}</span>
+                  <Picker label={t('mobile.address')} value={chosen.address}>
+                    {addresses.map(a => (
+                      <MenuItem key={a.url} checked={a.address === chosen.address} hint={kindLabel(a)} onSelect={() => setAddress(a.address)}>
+                        {a.address}
+                      </MenuItem>
+                    ))}
+                  </Picker>
+                </div>
+              )}
+              {chosen.kind === 'name' && <p className="quiet small">{t('mobile.nameHint')}</p>}
+              {showing ? (
+                <div className="mobile-shown">
+                  <QrCode text={pairLink(showing.url, showing.id, showing.key)} />
+                  <div>
+                    <p>{t('mobile.scan')}</p>
+                    {showing.code && codeOpen && <p className="quiet small">{t('mobile.code', { code: `${showing.code.slice(0, 4)}-${showing.code.slice(4)}` })}</p>}
+                    {showing.code && !codeOpen && <p className="quiet small">{t('mobile.codeGone')}</p>}
+                    <Button onClick={() => setShown(null)}>{t('mobile.done')}</Button>
+                  </div>
+                </div>
               ) : (
-                <>
-                  <label className="small">
-                    {t('mobile.address')}{' '}
-                    <Select compact value={chosen?.address ?? ''} onChange={e => setAddress(e.target.value)}>
-                      {status.addresses.map(a => (
-                        <option key={a.url} value={a.address}>
-                          {a.address}
-                          {a.kind !== 'lan' ? ` (${t(a.kind === 'https' && status.tailscale.funnel ? 'mobile.httpsFunnel' : KIND_LABEL[a.kind])})` : ''}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  {chosen?.kind === 'name' && <p className="quiet small">{t('mobile.nameHint')}</p>}
-                  {!showing && (
-                    <div className="mobile-add actions">
-                      <Input placeholder={t('mobile.namePlaceholder')} aria-label={t('mobile.deviceName')} value={name} maxLength={60} onChange={e => setName(e.target.value)} />
-                      <Button
-                        variant="primary"
-                        disabled={busy || !chosen}
-                        onClick={async () => {
-                          if (!chosen) return
-                          const reply = await post('/mobile/pair', { name: name.trim(), kind: chosen.kind })
-                          if (reply.ok) {
-                            // The new phone in the list first, so its open code shows.
-                            await load()
-                            setAddress(chosen.address)
-                            setShown({ ...(reply.json as unknown as { id: number; key: string; code: string }), url: chosen.url })
-                            setName('')
-                          }
-                        }}
-                      >
-                        {t('mobile.add')}
-                      </Button>
-                    </div>
-                  )}
-                  {showing && (
-                    <div className="mobile-shown">
-                      <QrCode text={pairLink(showing.url, showing.id, showing.key)} />
-                      <div>
-                        <p className="small">{t('mobile.scan')}</p>
-                        {showing.code && codeOpen && <p className="small">{t('mobile.code', { code: `${showing.code.slice(0, 4)}-${showing.code.slice(4)}` })}</p>}
-                        {showing.code && !codeOpen && <p className="quiet small">{t('mobile.codeGone')}</p>}
-                        <div className="actions">
-                          <Button onClick={() => setShown(null)}>{t('mobile.done')}</Button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </>
+                <form
+                  className="mobile-add actions"
+                  onSubmit={event => {
+                    event.preventDefault()
+                    void pair()
+                  }}
+                >
+                  <Input placeholder={t('mobile.namePlaceholder')} aria-label={t('mobile.deviceName')} value={name} maxLength={60} onChange={e => setName(e.target.value)} />
+                  <Button type="submit" variant="primary" disabled={busy}>
+                    {t('mobile.add')}
+                  </Button>
+                </form>
+              )}
+              {chosen.kind !== 'https' && (
+                <p className="quiet small">
+                  {t('mobile.strongNote')}
+                  <More>{t('mobile.strongNoteMore')}</More>
+                </p>
               )}
             </div>
           )}
+        </SettingGroup>
+      )}
 
-          {/* The plain Wi-Fi address: works without Tailscale, with less allowed; folded away. */}
-          <details className="mobile-advanced">
-            <summary>{t('mobile.advanced')}</summary>
-            <label className="check-row" title={t('mobile.lanHint')}>
-              <input
-                type="checkbox"
-                checked={status.lan}
-                disabled={busy}
-                onChange={async e => {
-                  const reply = await post('/mobile', { lan: e.target.checked })
-                  if (reply.ok) setStatus(reply.json as unknown as Status)
-                }}
-              />
-              {t('mobile.lan')}
-            </label>
-            <p className="quiet small">{t('mobile.lanHint')}</p>
-            {status.lan && <p className="quiet small">{t('mobile.firewall')}</p>}
-            {status.lan && (
-              <p className="quiet small">
-                {t('mobile.strongNote')}
-                <More>{t('mobile.strongNoteMore')}</More>
-              </p>
-            )}
-          </details>
-        </>
-      )}
-      <h3 className="settings-sub">{t('mobile.devices')}</h3>
-      {status.devices.length === 0 ? (
-        <p className="quiet small">{t('mobile.noDevices')}</p>
-      ) : (
-        <ul className="mobile-devices">
+      {(status.enabled || status.devices.length > 0) && (
+        <SettingGroup title={t('mobile.devices')}>
+          {status.devices.length === 0 && <SettingRow title={t('mobile.noDevices')} className="quiet" />}
           {status.devices.map(d => (
-            <li key={d.id}>
-              <span>{d.name}</span>
-              <span className="quiet small">{d.last_seen ? t('mobile.lastSeen', { time: agoText(Date.now() - d.last_seen) }) : t('mobile.never')}</span>
-              {!d.strong && <span className="quiet small">{t('mobile.weakDevice')}</span>}
-              <Button
-                variant={revoking === d.id ? 'danger' : 'link'}
-                size="sm"
-                className="mobile-revoke"
-                disabled={busy}
-                onBlur={() => setRevoking(current => (current === d.id ? null : current))}
-                onClick={() => void revoke(d)}
-              >
-                {revoking === d.id ? t('mobile.revokeAgain') : t('mobile.revoke')}
+            <SettingRow
+              key={d.id}
+              title={d.name}
+              hint={listed([d.last_seen ? t('mobile.lastSeen', { time: agoText(Date.now() - d.last_seen) }) : t('mobile.never'), !d.strong && t('mobile.weakDevice')])}
+            >
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRevoking(d)}>
+                {t('mobile.revoke')}
               </Button>
-            </li>
+            </SettingRow>
           ))}
-        </ul>
+        </SettingGroup>
       )}
-    </div>
+    </>
   )
 }

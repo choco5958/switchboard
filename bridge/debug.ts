@@ -1,4 +1,4 @@
-// Bridge routes of the dynamic debugging page: screen comments kept across
+// Bridge routes of the browser page: screen comments kept across
 // restarts, the session asking the IDE to open a page (open_in_ide), and which
 // sessions are alive right now. server.ts hands every request it does not know
 // to debugRoutes before its 404.

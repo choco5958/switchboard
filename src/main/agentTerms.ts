@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { CONTINUE_LAST, CODEX_APPROVALS_KEY, GEMINI_EXTENSION_KEY, resumableId, geminiExtension, geminiLaunch, AGENTS, CUSTOM_AGENTS_KEY, hookAttaches, QWEN_DEFAULTS_ENV, TRUST_FOLDERS_KEY, qwenDefaultsFile, codexHookCommand, codexHookOverrides, customAgents, customLaunch, presetLaunch, presetOf, trustFolders, checkedCustom, type Launch } from '../shared/agents'
+import { CONTINUE_LAST, CODEX_APPROVALS_KEY, GEMINI_EXTENSION_KEY, resumableId, geminiExtension, geminiLaunch, AGENTS, CUSTOM_AGENTS_KEY, hookAttaches, QWEN_DEFAULTS_ENV, TRUST_FOLDERS_KEY, qwenDefaultsFile, codexHookCommand, codexHookOverrides, customAgents, customLaunch, presetLaunch, presetOf, trustFolders, checkedCustom, firstPromptArgs, type Launch } from '../shared/agents'
+import { nameOfPrompt } from '../shared/sessionName'
 import { terminalEnv } from '../shared/projects'
 import { t } from '../shared/i18n'
 import type { AgentDetect, Reply, TermInfo } from '../shared/types'
@@ -157,8 +158,11 @@ const SETTINGS_MATTER = [...TRUSTED_AHEAD, 'gemini']
 // the Switchboard MCP server attached to that run. The dock opens these, and so does a
 // scheduled prompt whose agent has no session to go to. `resume`: a past conversation of the
 // CLI's to go on with (agentHistory.ts), for a preset that resumes by id. `account`: the account
-// of the CLI's to run on (accounts.ts); left out, the first free one.
-export async function openAgentIn(call: Call, cwd: string, agentId: string, cols = 100, rows = 30, resume?: string, account?: number): Promise<TermInfo | { error: string }> {
+// of the CLI's to run on (accounts.ts); left out, the first free one. `prompt`: the person's first
+// instruction. `title`: a name for the terminal.
+export type AgentStart = { cols?: number; rows?: number; resume?: string; account?: number; prompt?: string; title?: string }
+export async function openAgentIn(call: Call, cwd: string, agentId: string, more: AgentStart = {}): Promise<TermInfo | { error: string }> {
+  const { cols = 100, rows = 30, resume, account } = more
   const preset = presetOf(String(agentId))
   if (resume !== undefined && (resume === CONTINUE_LAST ? !preset?.continueArgs : !preset?.resumeArgs || !resumableId(resume))) return { error: t('term.badResume') }
   // The settings matter for a custom CLI, and for the CLIs SETTINGS_MATTER names.
@@ -213,11 +217,18 @@ export async function openAgentIn(call: Call, cwd: string, agentId: string, cols
           return linkGeminiExtension(cliCommand(cliPath, found.node), extension, { ...terminalEnv(process.env), ...accountEnv })
         })()
       : false
+  // On the line where the CLI and the shell take it so, else typed in once the CLI waits for input.
+  const said = typeof more.prompt === 'string' ? more.prompt.trim() : ''
+  const given = preset ? firstPromptArgs(preset, said, loginShell().file) : null
+  const named = (typeof more.title === 'string' && more.title.trim()) || nameOfPrompt(said)
+  const withPrompt = (launch: Launch) => ({ env: { ...launch.env, ...accountEnv, ...given?.env }, line: given ? `${launch.line} ${given.words}` : launch.line })
   return openTerminal({
     cwd,
     cols,
     rows,
-    title: preset ? preset.bin : custom!.name,
+    title: named || t('term.newSession'),
+    named: named !== '',
+    later: given ? undefined : said,
     agent: id,
     // npm-installed CLIs run as node (cliBins).
     bins: preset ? cliBins(preset.bin, headOf(found.found[preset.bin])) : cliBins(custom!.command.trim().split(/\s+/)[0] ?? '', null),
@@ -239,7 +250,7 @@ export async function openAgentIn(call: Call, cwd: string, agentId: string, cols
       if (viaExtension) {
         const launch = geminiLaunch(join(DIR, `${key}-gemini.toml`), ['turnEnd', 'activity', 'prompt'], process.platform, resume)
         writeFiles(launch)
-        return { env: { ...launch.env, ...accountEnv }, line: launch.line }
+        return withPrompt(launch)
       }
       const server = serverFor(node ?? 'node', nodeEntry(nodeRoot(), 'mcp/server'), id, key, process.env.CLAUDE_IDE_SOCKET, cli, abilities, accountEnv.CODEX_HOME)
       const configFile = preset?.dataFolder ? join(dataFolderOf(DIR, preset.id, folder), `${preset.id}.json`) : join(DIR, `${key}-${id}.json`)
@@ -248,7 +259,7 @@ export async function openAgentIn(call: Call, cwd: string, agentId: string, cols
       if (preset?.dataFolder) writeFiles({ line: '', env: {}, files: [{ path: join(dataFolderOf(DIR, preset.id, folder), 'cwd'), content: folder }] })
       const launch = preset ? presetLaunch(preset, server, configFile, process.platform, hooked ? hook : undefined, version, resume) : customLaunch(custom!, server, configFile)
       writeFiles(launch)
-      return { env: { ...launch.env, ...accountEnv }, line: launch.line }
+      return withPrompt(launch)
     },
   })
 }
@@ -258,7 +269,14 @@ export function registerAgentTerms(ipcMain: Ipc, call: Call): void {
 
   ipcMain.handle('agents:detect', (_e, force: boolean) => detect(force === true))
 
-  ipcMain.handle('term:openAgent', (_e, cwd: string, agentId: string, cols: number, rows: number, resume?: string, account?: number) =>
-    openAgentIn(call, cwd, agentId, cols, rows, typeof resume === 'string' ? resume : undefined, Number.isInteger(account) ? account : undefined),
+  ipcMain.handle('term:openAgent', (_e, cwd: string, agentId: string, cols: number, rows: number, more: AgentStart = {}) =>
+    openAgentIn(call, cwd, agentId, {
+      cols,
+      rows,
+      prompt: more.prompt,
+      title: more.title,
+      resume: typeof more.resume === 'string' ? more.resume : undefined,
+      account: Number.isInteger(more.account) ? more.account : undefined,
+    }),
   )
 }

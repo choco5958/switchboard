@@ -1,7 +1,7 @@
 /* 지하철 노선도: a light map. Bold line colors (Seoul lines 1 to 8, darkened so white badge text
    and status text reach 4.5:1), stages drawn as stations on a line. */
 [data-theme='metro'] {
-  --task-0: #0052a4; --task-1: #007a38; --task-2: #b85500; --task-3: #8a5c9e; --task-4: #00739c; --task-5: #c8105a;
+  color-scheme: light;
   --bg: #f3f4f1;
   --panel: #ffffff;
   --panel-2: #eceee9;
@@ -20,65 +20,36 @@
   --on-accent-soft: var(--text);
   --focus: var(--accent);
   --track: #9aa19a;
-  --tab-indicator: inset 0 -4px 0 var(--accent);
+  --r-lg: 14px;
+  --surface-border: 2px solid var(--line);
+  --seg-on: #ffffff;
   --scrim: rgba(30, 35, 30, 0.3);
   --shadow-pop: 0 6px 20px rgba(30, 35, 30, 0.15);
   --shadow-modal: 0 20px 60px rgba(30, 35, 30, 0.2);
 }
 
-[data-theme='metro'] h1,
-[data-theme='metro'] h2,
-[data-theme='metro'] .brand { font-weight: 800; letter-spacing: -0.01em; }
-[data-theme='metro'] .topbar { border-bottom: 4px solid var(--accent); }
-[data-theme='metro'] .card { border-width: 2px; border-radius: 14px; }
-[data-theme='metro'] .badge-pill { font-weight: 600; border-width: 2px; }
-[data-theme='metro'] .btn { border-radius: var(--r-pill); border-width: 2px; font-weight: 600; }
-[data-theme='metro'] .option { border-width: 2px; border-radius: var(--r-pill); }
+[data-theme='metro'] :is(h1, h2, .side-brand) { font-weight: 700; }
+[data-theme='metro'] .session-head { border-bottom: 4px solid var(--accent); }
+[data-theme='metro'] .btn { border-radius: var(--r-pill); border-width: 2px; }
 [data-theme='metro'] .node { border-width: 3px; border-radius: 16px; }
-[data-theme='metro'] .node[data-status="now"] { box-shadow: 0 0 0 3px var(--accent-soft); }
+[data-theme='metro'] .node[data-status='now'] { box-shadow: 0 0 0 3px var(--accent-soft); }
 [data-theme='metro'] .edge { stroke-width: 2.5; stroke: var(--track); }
 [data-theme='metro'] .edge.done { stroke: var(--good); }
 
-/* The pipeline is a line with station pills on it. */
-[data-theme='metro'] .pipeline { position: relative; gap: 28px; }
-[data-theme='metro'] .pipeline::before {
-  content: '';
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  top: 50%;
-  height: 6px;
-  margin-top: -3px;
-  border-radius: 3px;
-  background: var(--track);
-}
-[data-theme='metro'] .pipeline li {
-  position: relative;
-  border: 3px solid var(--track);
-  background: #ffffff;
-  color: var(--text);
-  font-weight: 700;
-}
-[data-theme='metro'] .pipeline li.done { border-color: var(--good); color: var(--good); }
-[data-theme='metro'] .pipeline li.now { border-color: var(--accent); background: var(--accent); color: #ffffff; }
-[data-theme='metro'] .pipeline li.now .quiet { color: rgba(255, 255, 255, 0.85); }
-
-/* Small stage strips: a thick line with a station dot above each stage. */
-[data-theme='metro'] .stages { gap: 0; margin-top: 12px; }
-[data-theme='metro'] .stages li { position: relative; border-top: 5px solid var(--track); padding-top: 6px; }
+/* The stages are a line with a station on it for each. */
+[data-theme='metro'] .stages { gap: 0; margin-top: var(--sp-2); }
+[data-theme='metro'] .stages li { position: relative; padding-top: var(--sp-3); border-top: 5px solid var(--track); }
 [data-theme='metro'] .stages li::before {
   content: '';
   position: absolute;
   top: -10px;
-  left: 50%;
-  width: 9px;
-  height: 9px;
-  margin-left: -7.5px;
+  left: 0;
+  width: 15px;
+  height: 15px;
   border: 3px solid var(--track);
   border-radius: 50%;
   background: #ffffff;
 }
-[data-theme='metro'] .stages li.done,
-[data-theme='metro'] .stages li.done::before { border-color: var(--good); }
-[data-theme='metro'] .stages li.now::before { border-color: var(--accent); background: var(--accent); }
-[data-theme='metro'] .stages li.now { border-color: var(--accent); color: var(--accent); }
+[data-theme='metro'] .stages li.done, [data-theme='metro'] .stages li.done::before { border-color: var(--good); }
+[data-theme='metro'] .stages li.now, [data-theme='metro'] .stages li.now::before { border-color: var(--accent); }
+[data-theme='metro'] .stages li.now::before { background: var(--accent); }

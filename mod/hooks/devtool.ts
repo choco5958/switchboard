@@ -6,7 +6,7 @@ import { openBody, openResultText, openToolDef, type OpenArgs, type Reply } from
 export { openBody, openResultText, type OpenArgs }
 
 // open_in_ide: the person asks the session in words ("검수 앱 8951 열어줘") and
-// the session opens that page in the IDE's dynamic debugging tab. The bridge
+// the session opens that page in the app's browser. The bridge
 // registers or updates the dev target; the IDE starts the server when needed.
 
 export const OPEN_TOOL = 'open_in_ide'

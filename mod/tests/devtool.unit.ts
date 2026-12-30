@@ -16,9 +16,9 @@ test('open_in_ide: a relative folder and a bare command run from the session fol
   assert.equal(openBody({ url: 3 }, 's1', '/w').url, '')
 })
 
-test('open_in_ide: the result says what the IDE will do', () => {
+test('open_in_ide: the result says what the app will do', () => {
   const ok = (json: Record<string, unknown>) => openResultText({ ok: true, status: 200, json: { url: 'http://127.0.0.1:8951', ideWatching: true, ...json } })
-  assert.equal(ok({ target: null }), 'Switchboard의 화면 보며 고치기 탭에서 엽니다: http://127.0.0.1:8951')
+  assert.equal(ok({ target: null }), 'Switchboard의 브라우저에서 엽니다: http://127.0.0.1:8951')
   assert.match(ok({ target: { name: '검수 앱' }, created: true }), /새로 등록했습니다: "검수 앱"/)
   assert.match(ok({ target: { name: '검수 앱' }, restart: true }), /고쳤습니다/)
   assert.match(ok({ target: null, ideWatching: false }), /앱이 꺼져 있습니다/)

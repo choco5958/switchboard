@@ -52,11 +52,12 @@ type Props = {
   // Decisions waiting in each project taken off the list, so they are not missed.
   hiddenPending?: Record<string, number>
   onAddProject: () => void
+  onShell: (cwd: string) => void // a plain terminal in the project's folder
   // A change built on the latest saved value of the setting (writes still on their way included).
   update: (key: string, change: (current: unknown) => unknown) => void
 }
 
-export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, hiddenPending = {}, onAddProject, update }: Props) {
+export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, hiddenPending = {}, onAddProject, onShell, update }: Props) {
   const toast = useToast()
   // Projects folded shut, kept per viewer.
   const [closed, setClosed] = useState<string[]>(loadClosed)
@@ -71,13 +72,14 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
       return next
     })
   const fold = (name: string) => saveClosed(current => (current.includes(name) ? current.filter(n => n !== name) : [...current, name]))
-  // `p:<name>` or `f:<id>`: whose ⋯ menu is open.
+  // `p:<name>`, `f:<id>` or `list` (the whole list): whose ⋯ menu is open.
   const [menu, setMenu] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [showHidden, setShowHidden] = useState(false)
   const [dropOn, setDropOn] = useState<string | null>(null)
   // The row (with its ⋯ button) whose menu is open: a press inside it is not a click outside.
   const menuRow = useRef<HTMLDivElement | null>(null)
+  const listMenu = useRef<HTMLSpanElement | null>(null)
 
   const openMenuAt = (key: string) => (event: MouseEvent) => {
     event.preventDefault()
@@ -176,11 +178,11 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
   )
 
   const projectRow = (p: ProjectInfo, folder: ProjectFolder | null) => (
-    <div key={p.name} className="project-block">
+    <div key={p.name}>
       <div className="project-line" ref={menu === `p:${p.name}` ? menuRow : undefined}>
         <button
           type="button"
-          className={cx('row project-row', folder && 'in-folder')}
+          className="row project-row"
           aria-expanded={!closed.includes(p.name)}
           title={p.cwd || p.name}
           draggable
@@ -211,7 +213,14 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
         {renderAdd(p)}
         {moreButton(`p:${p.name}`, t('sidebar.projectMenu'))}
         {menu === `p:${p.name}` && (
-          <Menu label={t('sidebar.projectMenu')} className="row-menu" within={menuRow} onClose={() => setMenu(null)}>
+          <Menu label={t('sidebar.projectMenu')} end within={menuRow} onClose={() => setMenu(null)}>
+            <MenuItem icon="terminal" onSelect={() => onShell(p.cwd)}>
+              {t('row.newShell')}
+            </MenuItem>
+            <MenuItem icon="folder" onSelect={() => void window.ide.openFolder(p.cwd)}>
+              {t('session.openFolder')}
+            </MenuItem>
+            <MenuSeparator />
             {folders
               .filter(f => f.id !== folder?.id)
               .map(f => (
@@ -248,13 +257,22 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
     >
       <div className="projects-head">
         <h2>{t('sidebar.projects')}</h2>
-        <span className="projects-actions">
-          <Button variant="link" size="sm" title={t('sidebar.newFolderTitle')} onClick={() => newFolder()}>
-            {t('sidebar.newFolder')}
-          </Button>
-          <Button variant="link" size="sm" onClick={onAddProject}>
+        <span className="projects-actions" ref={menu === 'list' ? listMenu : undefined}>
+          <Button variant="ghost" size="sm" onClick={onAddProject}>
+            <Icon name="plus" size="sm" />
             {t('sidebar.addFolder')}
           </Button>
+          {moreButton('list', t('sidebar.listMenu'))}
+          {menu === 'list' && (
+            <Menu label={t('sidebar.listMenu')} end within={listMenu} onClose={() => setMenu(null)}>
+              <MenuItem hint={t('sidebar.newFolderTitle')} onSelect={() => newFolder()}>
+                {t('sidebar.newFolder')}
+              </MenuItem>
+              {projects.length > 1 && (
+                <MenuItem onSelect={() => foldAll(anyOpen)}>{t(anyOpen ? 'sidebar.closeAll' : 'sidebar.openAll')}</MenuItem>
+              )}
+            </Menu>
+          )}
         </span>
       </div>
       {groups.folders.map(({ folder, items, running, pending }) => (
@@ -279,7 +297,7 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
               // One click opens or closes; renaming is F2 or the ⋯ menu, so a double click never toggles twice.
               <button
                 type="button"
-                className="row project-row folder-row"
+                className="row project-row"
                 aria-expanded={!folder.closed}
                 title={t(folder.closed ? 'sidebar.openFolder' : 'sidebar.closeFolder')}
                 onClick={() => toggle(folder.id)}
@@ -301,7 +319,7 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
                 <Icon name="folder" size="sm" />
                 <span className="project-name">{folder.name}</span>
                 <span className="quiet small">{items.length}</span>
-                {folder.closed && running > 0 && <span className="quiet small project-running">{t('sidebar.running', { n: running })}</span>}
+                {folder.closed && running > 0 && <span className="quiet small">{t('sidebar.running', { n: running })}</span>}
                 {folder.closed && pending > 0 && (
                   <span className="count warn" title={t('sidebar.pendingTitle', { n: pending })}>
                     {pending}
@@ -311,7 +329,7 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
             )}
             {moreButton(`f:${folder.id}`, t('sidebar.folderMenu'))}
             {menu === `f:${folder.id}` && (
-              <Menu label={t('sidebar.folderMenu')} className="row-menu" within={menuRow} onClose={() => setMenu(null)}>
+              <Menu label={t('sidebar.folderMenu')} end within={menuRow} onClose={() => setMenu(null)}>
                 <MenuItem onSelect={() => setEditing(folder.id)}>{t('sidebar.renameFolder')}</MenuItem>
                 <MenuItem title={t('sidebar.removeFolderTitle')} onSelect={() => ungroup(folder)}>
                   {t('sidebar.removeFolder')}
@@ -328,6 +346,7 @@ export function ProjectList({ projects, hidden, folders, renderRows, renderAdd, 
         </div>
       ))}
       {groups.loose.map(p => projectRow(p, null))}
+      {projects.length === 0 && hidden.length === 0 && <p className="quiet projects-none">{t('sidebar.none')}</p>}
       {hidden.length > 0 && (
         <div className="hidden-projects">
           <Button variant="link" size="sm" aria-expanded={showHidden} onClick={() => setShowHidden(open => !open)}>

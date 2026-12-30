@@ -12,12 +12,30 @@ export function typingTarget(target: EventTarget | null): boolean {
   return el.closest('input, textarea, select, [contenteditable="true"], .terminal-view') !== null
 }
 
-type KeyLike = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'target'>
+type KeyLike = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'target'> & { code?: string; shiftKey?: boolean }
+
+export const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent)
+
+// The letter pressed, whatever the input source is writing (a Korean one gives ㅜ for the N key).
+const letterOf = (event: KeyLike): string => (/^[\x20-\x7e]$/.test(event.key) ? event.key : (event.code ?? '').replace(/^Key/, '')).toLowerCase()
 
 // ⌘K (Ctrl+K elsewhere) opens and closes the search palette, from anywhere.
 export function isPaletteKey(event: KeyLike): boolean {
-  return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k'
+  return (event.metaKey || event.ctrlKey) && letterOf(event) === 'k'
 }
+
+// ⌘ on a Mac, from anywhere. Elsewhere it is Ctrl, which stays with a terminal that has focus:
+// its program has its own use for those keys (Ctrl+J is a new line in Claude Code).
+function appChord(event: KeyLike, mac: boolean): boolean {
+  if (event.altKey || event.shiftKey) return false
+  if (mac) return event.metaKey && !event.ctrlKey
+  const el = event.target as HTMLElement | null
+  return event.ctrlKey && !event.metaKey && !el?.closest?.('.terminal-view')
+}
+// ⌘N starts a new session, ⌘J goes to the next one that waits, ⌘1 to ⌘9 to that session of the list.
+export const isNewKey = (event: KeyLike, mac = MAC) => appChord(event, mac) && letterOf(event) === 'n'
+export const isNextKey = (event: KeyLike, mac = MAC) => appChord(event, mac) && letterOf(event) === 'j'
+export const sessionNumber = (event: KeyLike, mac = MAC) => (appChord(event, mac) && /^[1-9]$/.test(event.key) ? Number(event.key) : 0)
 
 // ⌘, (Ctrl+, elsewhere) opens the settings, from anywhere: where a Mac app's settings are.
 export function isSettingsKey(event: KeyLike): boolean {
@@ -42,6 +60,9 @@ export function shortcutGroups(mac: boolean, decisionKeysAnywhere: boolean): Sho
     {
       title: 'keys.groupApp',
       items: [
+        { keys: [chord(mod, 'N')], label: 'keys.new', source: 'App.tsx', needle: 'isNewKey(event)' },
+        { keys: [chord(mod, 'J')], label: 'keys.next', source: 'App.tsx', needle: 'isNextKey(event)' },
+        { keys: [chord(mod, '1~9')], label: 'keys.session', source: 'App.tsx', needle: 'sessionNumber(event)' },
         { keys: [chord(mod, 'K')], label: 'keys.palette', source: 'App.tsx', needle: 'isPaletteKey(event)' },
         { keys: [chord(mod, ',')], label: 'keys.settings', source: 'App.tsx', needle: 'isSettingsKey(event)' },
         { keys: ['?', chord(mod, '/')], label: 'keys.help', source: 'App.tsx', needle: 'isHelpKey(event)' },
@@ -70,6 +91,7 @@ export function shortcutGroups(mac: boolean, decisionKeysAnywhere: boolean): Sho
       items: [
         { keys: ['Delete'], label: 'keys.hideProject', source: 'ProjectList.tsx', needle: 'hide(p.name)' },
         { keys: [alt], label: 'keys.foldAll', source: 'ProjectList.tsx', needle: 'event.altKey ? foldAll(' },
+        { keys: ['F2'], label: 'keys.renameSession', source: 'Sidebar.tsx', needle: "event.key === 'F2'" },
         { keys: ['F2'], label: 'keys.renameGroup', source: 'ProjectList.tsx', needle: "event.key === 'F2'" },
         { keys: ['Delete'], label: 'keys.removeGroup', source: 'ProjectList.tsx', needle: 'ungroup(folder)' },
       ],

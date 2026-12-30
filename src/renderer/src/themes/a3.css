@@ -1,24 +1,35 @@
-/* 기본 남색 (a3): calm dark navy. The default theme; its tokens are the fallback for every other theme.
+/* 기본 어두움 (a3): near-black graphite with no hue of its own, so the lamps are the only colour on
+   screen. The default theme; its tokens are the fallback for every other theme.
    :where(:root) has no specificity, so any [data-theme] block wins over it regardless of order. */
 :where(:root), [data-theme='a3'] {
-  --task-0: #5b8cff; --task-1: #4cc38a; --task-2: #f2994a; --task-3: #b57cf6; --task-4: #2bb3c0; --task-5: #e86a92;
-  --bg: #0f1424;
-  --panel: #161c30;
-  --panel-2: #1c2440;
-  --line: #2a3354;
-  --text: #dde3f3;
-  --quiet: #9ba5c4;
-  --accent: #5b8cff;
-  --accent-soft: rgba(91, 140, 255, 0.16);
-  --on-accent: #0b1020; /* dark text: white on the accent and the task colours stays under 4.5:1 */
-  --good: #4cc38a;
+  --bg: #131417;
+  --panel: #1a1b1f;
+  --panel-2: #25272c;
+  --line: #2d2f36;
+  --text: #ececee;
+  --quiet: #a3a7b0;
+  --accent: #7ea6ff;
+  --accent-soft: rgba(126, 166, 255, 0.14);
+  --on-accent: #0d1526; /* dark text: white on the accent and the task colours stays under 4.5:1 */
+  --good: #5ec98f;
   --warn: #f2b84b;
-  --bad: #f06a6a;
-  --line-strong: #69718c; /* borders of fields and buttons: 3:1 on bg, panel and panel-2; --line stays for dividers */
-  --on-good: #0f1424; /* text on a --good or --warn fill (the recommended mark, count badges) */
-  --on-warn: #0f1424;
-  --on-accent-soft: var(--text); /* text on a selected row's --accent-soft */
+  --bad: #ff857c;
+  --line-strong: #767a85; /* the edges of fields: 3:1 on bg, panel and panel-2; --line stays for dividers */
+  --on-good: #0b1c13; /* text on a --good or --warn fill */
+  --on-warn: #1f1503;
+  --on-accent-soft: var(--text); /* text on a selected row and a recommended answer */
   --focus: var(--accent); /* the keyboard focus ring */
-  --mono: 'D2Coding', 'JetBrains Mono', 'SF Mono', Menlo, monospace;
-  --sans: 'Pretendard', -apple-system, 'Apple SD Gothic Neo', sans-serif;
+  --mono: 'D2Coding', 'JetBrains Mono', 'SF Mono', Menlo, var(--han), monospace;
+  --sans: var(--sans-face); /* by language, in styles.css */
+}
+
+/* The two default themes keep their buttons and their selection neutral too. */
+[data-theme='a3'], [data-theme='a3light'] {
+  --sel-bg: color-mix(in srgb, var(--text) 10%, transparent);
+  --sel-bar: 0 0 #0000;
+  --btn-bg: color-mix(in srgb, var(--text) 7%, transparent);
+  --btn-line: color-mix(in srgb, var(--text) 13%, transparent);
+  --btn-primary-bg: var(--text);
+  --btn-primary-line: var(--text);
+  --btn-primary-text: var(--bg);
 }

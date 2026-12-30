@@ -1,55 +1,48 @@
 import { useEffect, useState } from 'react'
 import type { PastSession, PastSessions } from '../../../shared/types'
 import { ago } from '../model'
-import { RESUME_SESSION } from '../parts'
-import { t } from '../../../shared/i18n'
-import { Icon } from '../Icons'
-import { Badge, Button, Card, EmptyState, Input, Notice } from '../ui'
+import { resumeSession } from '../parts'
+import { homeShort } from '../StartBox'
+import { listed, t } from '../../../shared/i18n'
+import { Button, EmptyState, Input, Notice } from '../ui'
 import { agentLabel } from '../../../shared/agents'
 
 // Asks again after a short pause in typing, not at every key.
 const TYPING_PAUSE_MS = 150
 
-function resume(session: PastSession) {
-  window.dispatchEvent(new CustomEvent(RESUME_SESSION, { detail: { cwd: session.cwd, session: session.id, agent: session.agent } }))
-}
-
 function SessionItem({ session, running }: { session: PastSession; running: boolean }) {
   const title = session.title || t('sessions.untitled')
   return (
-    <li>
-      <Card pad="sm" className="past-session">
-        <div className="past-session-main">
-          <div className="past-session-title">{title}</div>
-          {session.snippet && session.snippet !== session.title && <div className="past-session-snippet quiet small">{session.snippet}</div>}
-          <div className="past-session-meta small quiet">
-            <Badge shape="pill">{agentLabel(session.agent)}</Badge>
-            <span title={session.cwd || session.folder}>{session.project}</span>
-            {session.branch && (
-              <Badge mono className="past-session-branch">
-                {session.branch}
-              </Badge>
-            )}
-            <span>{ago(session.updatedAt)}</span>
-            {session.messages > 0 && <span>{t(session.approximate ? 'sessions.messagesApprox' : 'sessions.messages', { n: session.messages })}</span>}
-          </div>
-        </div>
-        {running ? (
-          <Badge tone="good" shape="pill" title={t('sessions.runningTitle')}>
-            {t('sessions.running')}
-          </Badge>
-        ) : (
-          <Button
-            size="sm"
-            disabled={!session.cwd}
-            title={session.cwd ? t('sessions.resumeTitle', { cwd: session.cwd, agent: agentLabel(session.agent) }) : t('sessions.noCwd')}
-            onClick={() => resume(session)}
-          >
-            <Icon name="dock" size="sm" />
-            {t('session.resume')}
-          </Button>
-        )}
-      </Card>
+    <li className="line">
+      <div className="line-main">
+        <span className="line-text">
+          <span className="line-title">{title}</span>
+          {session.snippet && session.snippet !== session.title && <span className="line-answer">{session.snippet}</span>}
+          <span className="line-about" title={session.cwd || session.folder}>
+            {listed([
+              session.project,
+              agentLabel(session.agent),
+              session.branch,
+              ago(session.updatedAt),
+              session.messages > 0 && t(session.approximate ? 'sessions.messagesApprox' : 'sessions.messages', { n: session.messages }),
+            ])}
+          </span>
+        </span>
+      </div>
+      {running ? (
+        <span className="session-state" title={t('sessions.runningTitle')}>
+          {t('sessions.running')}
+        </span>
+      ) : (
+        <Button
+          size="sm"
+          disabled={!session.cwd}
+          title={session.cwd ? t('sessions.resumeTitle', { cwd: homeShort(session.cwd), agent: agentLabel(session.agent) }) : t('sessions.noCwd')}
+          onClick={() => resumeSession({ cwd: session.cwd, session: session.id, agent: session.agent, title: session.title })}
+        >
+          {t('session.resume')}
+        </Button>
+      )}
     </li>
   )
 }
@@ -88,13 +81,10 @@ export function SessionsPage({ running = [] }: { running?: readonly string[] }) 
 
   const sessions = result?.sessions ?? []
   return (
-    <div className="card wide">
-      <h1>{t('rail.sessions')}</h1>
-      <p className="quiet small">{t('sessions.intro')}</p>
+    <>
       <Input
         autoFocus
         type="search"
-        className="past-sessions-search"
         value={query}
         maxLength={200}
         placeholder={t('sessions.search')}
@@ -108,16 +98,16 @@ export function SessionsPage({ running = [] }: { running?: readonly string[] }) 
       )}
       {sessions.length > 0 && (
         <>
-          <p className="quiet small" aria-live="polite">
-            {t('sessions.shown', { shown: sessions.length, total: result?.total ?? 0 })}
-          </p>
-          <ul className="past-sessions">
+          <ul className="lines">
             {sessions.map(session => (
               <SessionItem key={`${session.agent}:${session.id}`} session={session} running={session.agent === 'claude' && running.includes(session.id)} />
             ))}
           </ul>
+          <p className="quiet page-foot" aria-live="polite">
+            {t('sessions.shown', { shown: sessions.length, total: result?.total ?? 0 })}
+          </p>
         </>
       )}
-    </div>
+    </>
   )
 }

@@ -1,4 +1,5 @@
-import type { Question, Routine, RoutineRun } from '../shared/types'
+import { sessionName } from '../shared/sessionName'
+import type { BridgeState, Question, Routine, RoutineRun } from '../shared/types'
 
 export type PendingScan = {
   // Ids to remember for the next comparison.
@@ -22,23 +23,30 @@ export function firstLine(text: string, max = 80): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
+// What a notice calls a session: its name, else its project's.
+export function noticeName(state: Pick<BridgeState, 'sessions'>, sessionId: string): string {
+  const session = state.sessions.find(s => s.id === sessionId)
+  return sessionName(session) || session?.project || 'Switchboard'
+}
+
 export function badgeText(count: number): string {
   return count > 0 ? String(count) : ''
 }
 
 // Several at once collapse into one notification so a batch does not flood the screen.
-export type NotifyPlan = { title: string; body: string; questionId: number | null } | { many: number }
+export type NotifyPlan = { sessionId: string; body: string; questionId: number } | { many: number }
 
 export function planNotification(fresh: Question[]): NotifyPlan | null {
   const q = fresh[0]
   if (!q) return null
   if (fresh.length > 1) return { many: fresh.length }
-  return { title: q.project, body: firstLine(q.question), questionId: q.id }
+  return { sessionId: q.session_id, body: firstLine(q.question), questionId: q.id }
 }
 
-// A notification shown for questions or permission asks ('q<id>', 'a<id>'). Once none of them
-// waits any more (answered in the app, on the phone, in Telegram or in the terminal), it is closed:
-// left in the notification center it would open a question that is already over.
+// A notification shown for questions, permission asks or a finished session ('q<id>', 'a<id>',
+// finishedKey). Once none of them holds any more (answered in the app, on the phone, in Telegram or
+// in the terminal; the session works again), it is closed: left in the notification center it would
+// open something that is already over.
 export type Shown = { keys: string[]; close: () => void }
 
 // The notifications still worth showing; the others are closed on the way.
@@ -48,6 +56,17 @@ export function retireShown(shown: readonly Shown[], waiting: ReadonlySet<string
     notice.close()
     return false
   })
+}
+
+// Sessions that finished since the last pass (bridge/server.ts finish): each ending once. The first
+// pass after launch is only a baseline.
+export const finishedKey = (sessionId: string, at: number): string => `s${sessionId}:${at}`
+export function scanFinished(finished: BridgeState['finished'], previous: Set<string> | null): { ids: Set<string>; fresh: { sessionId: string; at: number; said: string; stopped?: boolean }[] } {
+  const all = Object.entries(finished ?? {}).map(([sessionId, end]) => ({ sessionId, ...end }))
+  return {
+    ids: new Set(all.map(end => finishedKey(end.sessionId, end.at))),
+    fresh: previous === null ? [] : all.filter(end => !previous.has(finishedKey(end.sessionId, end.at))),
+  }
 }
 
 // Sessions that stalled since the last pass (src/shared/stall.ts). Once per stall: a session

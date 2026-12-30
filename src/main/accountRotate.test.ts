@@ -97,7 +97,10 @@ describe('moving a session at its limit to the next account', () => {
     expect(term.typed.filter(x => x === '\x03').length).toBe(2)
     expect(opened).toEqual([{ agent: 'codex', account: 2, resume: CONTINUE_LAST }])
     expect(readLimits(p, 1_000_000).codex?.['1']).toBeGreaterThan(1_000_000)
-    expect(posted).toEqual([{ path: '/outbox', body: expect.objectContaining({ sessionId: 'new-session' }) }])
+    expect(posted).toEqual([
+      { path: '/sessions/resume', body: { sessionId: 'codex-1', on: false } },
+      { path: '/outbox', body: expect.objectContaining({ sessionId: 'new-session' }) },
+    ])
     expect(accountRuns.has('k1')).toBe(false)
   })
 

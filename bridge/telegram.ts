@@ -58,6 +58,11 @@ export type TelegramDeps = {
   approvalMessage: (approvalId: number) => number | null
   approvalOf: (messageId: number) => number | null
   saveApprovalMessage: (approvalId: number, messageId: number) => void
+  // The message that said a session finished, and what to do with a reply to it: the session's next
+  // instruction, given now ('sent'), once the session is open again ('later'), or not at all.
+  saveDone: (messageId: number, sessionId: string) => void
+  doneOf: (messageId: number) => string | null
+  instruct: (sessionId: string, text: string) => 'sent' | 'later' | 'gone'
   changed: () => void
   log: (text: string) => void
   // The first wait after a failed poll (5 s; tests make it short).
@@ -89,6 +94,8 @@ const SUMMARY_SHOWN = 3000
 // A deny's reason as the closed message repeats it. A reply can be 4096 characters, Telegram's
 // whole limit, so the edit with the summary would be refused and the buttons would stay.
 const NOTE_SHOWN = 1000
+// How much of a finished session's answer goes out.
+const SAID_SHOWN = 600
 
 export function approvalMessage(a: TelegramApproval, lang: Lang): { text: string; keyboard: { text: string; callback_data: string }[][] } {
   const here = allowsHere(a)
@@ -202,6 +209,14 @@ export function createTelegram(deps: TelegramDeps) {
     deps.saveApprovalMessage(a.id, sent.message_id)
   }
 
+  // A session is done: said once, with the first part of its answer.
+  const sendFinished = async (sessionId: string, title: string, said: string) => {
+    if (!chat() || !deps.away()) return
+    const text = maskSecrets([title, said ? `\n${said.length > SAID_SHOWN ? `${cut(said, SAID_SHOWN - 1)}…` : said}` : '', `\n${say('telegram.doneHowTo')}`].filter(Boolean).join('\n'))
+    const sent = (await call('sendMessage', { chat_id: chat(), text })) as { message_id: number }
+    deps.saveDone(sent.message_id, sessionId)
+  }
+
   const sendPending = async () => {
     for (const a of deps.pendingApprovals()) await sendApproval(a).catch(error => deps.log(`telegram send: ${String(error)}`))
     for (const q of deps.pending()) await send(q).catch(error => deps.log(`telegram send: ${String(error)}`))
@@ -277,6 +292,12 @@ export function createTelegram(deps: TelegramDeps) {
         const note = message.text.trim()
         const shown = note.length > NOTE_SHOWN ? `${cut(note, NOTE_SHOWN - 1)}…` : note
         await call('editMessageText', { chat_id: chat(), message_id: message.reply_to_message.message_id, text: approvalClosedText(a, 'deny', 'telegram', shown) })
+        return
+      }
+      const doneSession = deps.doneOf(message.reply_to_message.message_id)
+      if (doneSession !== null) {
+        const given = deps.instruct(doneSession, message.text)
+        await call('sendMessage', { chat_id: chat(), text: say(`telegram.next.${given}`), reply_to_message_id: message.message_id })
         return
       }
       const questionId = deps.questionOf(message.reply_to_message.message_id)
@@ -419,6 +440,7 @@ export function createTelegram(deps: TelegramDeps) {
     posted: (q: TelegramQuestion) => void send(q).catch(error => deps.log(`telegram send: ${String(error)}`)),
     // Answered somewhere else (the app, the shell, another session): the message says so.
     answeredElsewhere: (q: TelegramQuestion, choice: string | null, memo: string | null) => void closeMessage(q.id, answeredText(q, choice, memo, 'elsewhere')),
+    finished: (sessionId: string, title: string, said: string) => void sendFinished(sessionId, title, said).catch(error => deps.log(`telegram send: ${String(error)}`)),
     approvalPosted: (a: TelegramApproval) => void sendApproval(a).catch(error => deps.log(`telegram send: ${String(error)}`)),
     approvalClosed: (a: TelegramApproval, decision: string) => {
       const messageId = deps.approvalMessage(a.id)

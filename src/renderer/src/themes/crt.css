@@ -1,6 +1,5 @@
 /* 인광 터미널: green phosphor on black. Monospace everywhere, a soft glow on text, faint scanlines. */
 [data-theme='crt'] {
-  --task-0: #39ff6a; --task-1: #b6ff4a; --task-2: #ffc94a; --task-3: #5cffd6; --task-4: #8ad8ff; --task-5: #ff9e5c;
   --bg: #030703;
   --panel: #071107;
   --panel-2: #0c1a0c;
@@ -18,7 +17,7 @@
   --on-warn: #021204;
   --on-accent-soft: var(--text);
   --focus: var(--accent);
-  --mono: 'D2Coding', 'JetBrains Mono', 'SF Mono', Menlo, monospace;
+  --mono: 'D2Coding', 'JetBrains Mono', 'SF Mono', Menlo, var(--han), monospace;
   --sans: var(--mono);
   /* Square corners everywhere. */
   --r-sm: 0;
@@ -39,9 +38,6 @@
   background: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, 0.22) 2px 3px);
 }
 
-[data-theme='crt'] .btn-primary,
-[data-theme='crt'] .badge-solid {
-  text-shadow: none;
-}
-[data-theme='crt'] .node[data-status="now"] { box-shadow: 0 0 8px rgba(57, 255, 106, 0.5); }
+[data-theme='crt'] :is(.btn-primary, .badge-solid) { text-shadow: none; }
+[data-theme='crt'] .node[data-status='now'] { box-shadow: 0 0 8px rgba(57, 255, 106, 0.5); }
 [data-theme='crt'] .input:focus-visible { box-shadow: 0 0 6px rgba(57, 255, 106, 0.4); }

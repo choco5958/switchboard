@@ -192,3 +192,21 @@ test('a question the person replied to while the model read it is not posted', a
   await clock.settle()
   expect(seen.posted).toEqual([])
 })
+
+test('the report that a turn is over says how it ended', async ($, on) => {
+  const clock = mock.clock(on, { now: 100_000 })
+  const reports: Record<string, unknown>[] = []
+  bridged(on, undefined, (path, body) => {
+    if (path === '/sessions/activity') reports.push(JSON.parse(body))
+  })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.turn.start({ text: 'fix it', turnId: 't1' })
+  await clock.settle()
+  await $.turn.complete({ ...ended, answer: `Fixed. ${'x'.repeat(9000)}` })
+  await clock.settle()
+  expect(reports.map(r => [r.state, typeof r.said === 'string' ? r.said.slice(0, 6) : undefined, r.aborted])).toEqual([['working', undefined, undefined], ['idle', 'Fixed.', false]])
+  expect(String(reports[1]!.said).length).toBe(4000)
+})

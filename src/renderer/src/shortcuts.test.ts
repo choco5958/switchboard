@@ -48,7 +48,7 @@ describe('the help list', () => {
 
   test('the keys are written for the system', () => {
     const first = (mac: boolean) => shortcutGroups(mac, false)[0]!.items[0]!.keys[0]
-    expect(first(true)).toBe('⌘K')
-    expect(first(false)).toBe('Ctrl+K')
+    expect(first(true)).toBe('⌘N')
+    expect(first(false)).toBe('Ctrl+N')
   })
 })

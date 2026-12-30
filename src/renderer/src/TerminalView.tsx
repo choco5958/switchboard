@@ -14,6 +14,7 @@ function themeFromTokens(): ITheme {
   const css = getComputedStyle(document.documentElement)
   return termTheme(name => css.getPropertyValue(name).trim())
 }
+const monoFamily = (): string => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace'
 
 // One xterm bound to one terminal in the main process. It stays mounted while
 // hidden so scrollback and the running program survive dock tab switches.
@@ -24,8 +25,7 @@ export function TerminalView({ id, visible, themeKey }: { id: string; visible: b
 
   useEffect(() => {
     if (!box.current) return
-    const css = getComputedStyle(document.documentElement)
-    const family = css.getPropertyValue('--mono').trim() || 'monospace'
+    const family = monoFamily()
     // Web addresses in the output open with ⌘ or Ctrl held, the ones the program names too (OSC 8).
     const links = termLinks(box.current)
     const xterm = new Terminal({
@@ -36,6 +36,7 @@ export function TerminalView({ id, visible, themeKey }: { id: string; visible: b
       allowProposedApi: true,
       macOptionIsMeta: true,
       theme: themeFromTokens(),
+      minimumContrastRatio: 4.5, // a CLI's pale colours stay readable on a light theme
       linkHandler: links.named,
     })
     const fitter = new FitAddon()
@@ -104,10 +105,17 @@ export function TerminalView({ id, visible, themeKey }: { id: string; visible: b
     })
   }, [visible])
 
-  // The App applies the theme in its own effect, which runs after this one; read the tokens a frame later.
+  // The App applies the theme and the language in its own effect, which runs after this one; read the
+  // tokens a frame later. A font of another width changes how many columns fit.
   useEffect(() => {
     requestAnimationFrame(() => {
-      if (term.current) term.current.options.theme = themeFromTokens()
+      const xterm = term.current
+      if (!xterm) return
+      xterm.options.theme = themeFromTokens()
+      const family = monoFamily()
+      if (xterm.options.fontFamily === family) return
+      xterm.options.fontFamily = family
+      if (box.current && box.current.clientWidth > 0) fit.current?.fit()
     })
   }, [themeKey])
 

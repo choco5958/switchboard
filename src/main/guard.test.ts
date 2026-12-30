@@ -40,9 +40,13 @@ describe('bridgePathAllowed', () => {
     expect(bridgePathAllowed('/tasks/archive-done')).toBe(true)
     expect(bridgePathAllowed('/commands/12')).toBe(true)
     expect(bridgePathAllowed('/mobile/devices/2/revoke')).toBe(true)
+    expect(bridgePathAllowed('/sessions/changes?session=s1&path=a')).toBe(true)
+    expect(bridgePathAllowed('/sessions/resume')).toBe(true)
+    expect(bridgePathAllowed('/sessions/loop')).toBe(false)
   })
   it('rejects routes outside the list', () => {
     expect(bridgePathAllowed('/outbox')).toBe(false)
+    expect(bridgePathAllowed('/sessions/register')).toBe(false)
     expect(bridgePathAllowed('/tasksx')).toBe(false)
     expect(bridgePathAllowed('tasks')).toBe(false)
     expect(bridgePathAllowed(42)).toBe(false)

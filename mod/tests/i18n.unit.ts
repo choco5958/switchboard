@@ -82,9 +82,13 @@ test('t puts values in and picks English plurals', () => {
 })
 
 // Stored values whose Korean label follows docs/용어.md instead of the value itself.
-const RENAMED: Record<string, string> = { 'owner.작업자': '서브에이전트', 'event.작업자': '서브에이전트' }
+const RENAMED: Record<string, string> = {
+  'stage.작업': '구현', 'taskStatus.하는 중': '진행 중', 'taskStatus.대기': '대기 중',
+  'nodeStatus.대기': '대기 중', 'nodeStatus.지금': '진행 중', 'nodeStatus.끝': '완료',
+  'owner.작업자': '서브에이전트', 'event.작업자': '서브에이전트', 'event.결정 대기': '질문', 'event.보류': '미뤄 둠', 'event.끝': '완료',
+}
 
-test('stored values show as labels; Korean labels are the values, unknown ones pass through', () => {
+test('stored values show as the labels the app uses, and unknown ones pass through', () => {
   const groups: [(lang: Lang, value: string) => string, string][] = [
     [stageLabel, 'stage'],
     [taskStatusLabel, 'taskStatus'],
@@ -124,9 +128,9 @@ test('flow, batch and devtool lines follow the language and keep Korean by defau
     fetchedAt: 0,
     lang: 'en' as const,
   }
-  assert.deepEqual(summaryLines(snapshot, 'en'), ['#4 T: Work stage, Active', '1 task, 0 decisions waiting, 0 subagents running, 0 done'])
+  assert.deepEqual(summaryLines(snapshot, 'en'), ['#4 T: Work stage, In progress', '1 task, 0 questions to answer, 0 subagents running, 0 done'])
   assert.match(batchText([{ id: 'q1', text: 'a' }, { id: 'm1', text: 'b' }], 'en'), /^\[Switchboard\] 2 items arrived/)
-  assert.equal(toastText([{ id: 'q6', text: '' }, { id: 'm2', text: '' }], 'en'), 'Put answers to Q6, 1 IDE message into the session')
+  assert.equal(toastText([{ id: 'q6', text: '' }, { id: 'm2', text: '' }], 'en'), 'Put answers to Q6, 1 message into the session')
   assert.equal(
     pendingLine({ id: 3, task_title: '', question: 'Q?', recommend: 'a', options: '[{"key":"a","label":"Yes"}]' }, 'en'),
     '- Q3 [no task] Q? recommended ➡ (a) Yes',

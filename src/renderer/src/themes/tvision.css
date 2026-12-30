@@ -2,7 +2,6 @@
    green buttons drawn as < 버튼 >, cyan selection, monospace and square corners. */
 [data-theme='tvision'] {
   --sidebar-w: 344px;
-  --task-0: #55ffff; --task-1: #55ff55; --task-2: #ffff55; --task-3: #ff55ff; --task-4: #aaaaaa; --task-5: #ff5555;
   --bg: #0000aa;
   --panel: #0000aa;
   --panel-2: #000080;
@@ -22,15 +21,20 @@
   --focus: #ffff55;
   --menu: #aaaaaa;
   --button: #00aa00;
-  --mono: 'D2Coding', 'SF Mono', Menlo, monospace;
+  --mono: 'D2Coding', 'SF Mono', Menlo, var(--han), monospace;
   --sans: var(--mono);
   /* Square corners everywhere. */
   --r-sm: 0;
   --r-md: 0;
   --r-lg: 0;
   --r-pill: 0;
-  --tab-indicator: none;
   --sel-bar: 0 0 #0000;
+  --seg-on: var(--accent-soft);
+  /* Windows: a white double border and a black drop shadow. */
+  --surface-border: 3px double #ffffff;
+  --shadow-surface: 8px 8px 0 #000000;
+  --shadow-pop: 8px 8px 0 #000000;
+  --shadow-modal: 8px 8px 0 #000000;
   /* Green buttons drawn as < 버튼 > with a black shadow they press into. */
   --btn-bg: var(--button);
   --btn-shadow: 6px 4px 0 #000000;
@@ -41,68 +45,29 @@
   --btn-primary-weight: 700;
 }
 
-[data-theme='tvision'] h1,
-[data-theme='tvision'] .count,
-[data-theme='tvision'] .tag { color: var(--warn); }
-[data-theme='tvision'] .qid { color: var(--text); }
+[data-theme='tvision'] :is(h1, .count) { color: var(--warn); }
 
-/* Menu bar in grey with black text. */
-[data-theme='tvision'] .topbar { background: var(--menu); color: #000000; border-color: #000000; }
-[data-theme='tvision'] .topbar .quiet,
-[data-theme='tvision'] .topbar .brand,
-[data-theme='tvision'] .topbar .icon-btn { color: #000000; }
-[data-theme='tvision'] .topbar .brand::first-letter { color: #aa0000; }
-[data-theme='tvision'] .topbar .badge { color: #000000; border-color: #000000; }
-[data-theme='tvision'] .topbar .badge.tone-warn { background: var(--warn); }
-[data-theme='tvision'] .topbar .badge.tone-good { background: var(--good); }
-[data-theme='tvision'] .topbar .badge.tone-bad { background: #ff5555; }
-[data-theme='tvision'] .topbar .badge.tone-accent { background: var(--accent); }
-[data-theme='tvision'] .topbar .meter-track { background: #000080; }
-[data-theme='tvision'] .searchbox { background: #000080; color: #ffffff; border-color: #000000; }
-
-/* Windows: white double border and a black drop shadow. */
-[data-theme='tvision'] .card,
-[data-theme='tvision'] .dialog,
-[data-theme='tvision'] .stat,
-[data-theme='tvision'] .home-card { border: 3px double #ffffff; box-shadow: 8px 8px 0 #000000; }
 [data-theme='tvision'] .node { border: 3px double var(--line); box-shadow: 6px 6px 0 #000000; overflow: visible; }
-[data-theme='tvision'] .node[data-status="now"] { border-color: var(--accent); box-shadow: 6px 6px 0 #000000; }
-[data-theme='tvision'] .node[data-status="done"] { border-color: var(--good); }
-[data-theme='tvision'] .node[data-status="failed"] { border-color: var(--bad); }
+[data-theme='tvision'] .node[data-status='now'] { border-color: var(--accent); }
+[data-theme='tvision'] .node[data-status='done'] { border-color: var(--good); }
+[data-theme='tvision'] .node[data-status='failed'] { border-color: var(--bad); }
 [data-theme='tvision'] .graph-scroll { background: #000080; }
 
-/* Cyan selection with black text: everything in a selected row turns black. */
-[data-theme='tvision'] .row.on,
-[data-theme='tvision'] .surface.on,
-[data-theme='tvision'] .tab-item.on,
-[data-theme='tvision'] .icon-btn.on,
-[data-theme='tvision'] .pipeline li.now { background: var(--accent-soft); color: #000000; border-color: var(--accent-soft); }
-[data-theme='tvision'] .row.on *,
-[data-theme='tvision'] .surface.on *,
-[data-theme='tvision'] .tab-item.on *,
-[data-theme='tvision'] .pipeline li.now * { color: #000000; }
-/* The selected task: grey chips and bright stage bars vanish on cyan. */
-[data-theme='tvision'] .surface.on .badge { border-color: #000000; }
-[data-theme='tvision'] .task.on .stages li { border-color: #006060; }
-[data-theme='tvision'] .task.on .stages li.done { border-color: #000080; }
-[data-theme='tvision'] .task.on .stages li.now { border-color: #000000; font-weight: 700; }
+/* A cyan selection with black text: everything in what is selected turns black. */
+[data-theme='tvision'] :is(.row, .surface, .side-tile, .icon-btn, .changes-file, .segment, .chip-button).on,
+[data-theme='tvision'] :is(.row, .surface, .side-tile, .icon-btn, .changes-file, .segment, .chip-button).on *,
+[data-theme='tvision'] :is(.ask-option.recommended, .account-row.active, .ccr-slot.current) * { color: #000000; }
 
-[data-theme='tvision'] .btn {
-  border: none;
-  padding: 2px 6px;
-  margin-right: 8px;
-  margin-bottom: 4px;
-  color: #000000;
-}
-[data-theme='tvision'] .btn::before { content: '<\00a0'; }
-[data-theme='tvision'] .btn::after { content: '\00a0>'; }
+[data-theme='tvision'] .btn { border: 0; padding: 0 6px; margin: 0 6px 4px 0; color: #000000; }
+[data-theme='tvision'] .btn::before { content: '<'; }
+[data-theme='tvision'] .btn::after { content: '>'; }
+[data-theme='tvision'] .btn:not(.btn-ghost) :is(.added, .removed) { color: inherit; }
 [data-theme='tvision'] .btn-danger { background: #aa0000; color: #ffffff; }
 [data-theme='tvision'] .btn-ghost { margin: 0; color: var(--text); }
 [data-theme='tvision'] .btn:disabled { opacity: 1; background: #005500; color: #55aa55; }
 
-[data-theme='tvision'] .input,
-[data-theme='tvision'] .palette-input { background: #000080; color: #ffffff; border-color: var(--accent); }
-[data-theme='tvision'] .recommend { background: var(--warn); border-color: var(--warn); color: #000000; }
+[data-theme='tvision'] :is(.input, .palette-input) { background: #000080; color: #ffffff; border-color: var(--accent); }
 [data-theme='tvision'] kbd { background: var(--menu); color: #000000; border-color: #000000; }
+[data-theme='tvision'] .btn:disabled kbd { color: #000000; }
 [data-theme='tvision'] ::-webkit-scrollbar-track { background: #00aaaa; }
 [data-theme='tvision'] ::-webkit-scrollbar-thumb { background: #000080; }

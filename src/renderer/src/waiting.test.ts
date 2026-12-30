@@ -22,14 +22,18 @@ describe('waitCount', () => {
       },
       () => null,
     )
-    expect(count).toEqual({ ...NO_WAIT, questions: 2, approvals: 1, total: 3 })
+    expect(count).toEqual({ ...NO_WAIT, questions: 2, approvals: 1, answers: 3 })
   })
 
   test('tasks count by their reason, and a task waiting on a question is not counted twice', () => {
     const why: Record<number, Attention | null> = { 1: 'question', 2: 'stalled', 3: 'limited', 4: 'offline', 5: null, 6: 'stalled' }
     const tasks = [1, 2, 3, 4, 5, 6].map(id => task(id, `s${id}`))
     const count = waitCount({ questions: [question(1, 'pending')], tasks }, one => why[one.id] ?? null)
-    expect(count).toEqual({ questions: 1, approvals: 0, stalled: 2, limited: 1, offline: 1, total: 5 })
+    expect(count).toEqual({ ...NO_WAIT, questions: 1, stalled: 2, limited: 1, offline: 1, answers: 1 })
+  })
+
+  test('a terminal that waits for an answer counts with the questions', () => {
+    expect(waitCount({ questions: [question(1, 'pending')], tasks: [] }, () => null, 2)).toEqual({ ...NO_WAIT, questions: 1, asking: 2, answers: 3 })
   })
 
   test('agrees with the task facts the sidebar lists', () => {
@@ -43,15 +47,15 @@ describe('waitCount', () => {
       () => true,
     )
     const count = waitCount({ questions, tasks }, one => facts.get(one.id)?.attention ?? null)
-    expect(count).toEqual({ questions: 1, approvals: 0, stalled: 1, limited: 1, offline: 0, total: 3 })
+    expect(count).toEqual({ ...NO_WAIT, questions: 1, stalled: 1, limited: 1, answers: 1 })
   })
 })
 
 test('waitParts names the parts that are not zero', () => {
   setLang('ko')
-  expect(waitParts({ ...NO_WAIT, questions: 2, approvals: 1, total: 3 })).toBe('결정 질문 2, 권한 확인 1')
+  expect(waitParts({ ...NO_WAIT, questions: 2, approvals: 1, answers: 3 })).toBe('질문 2, 권한 확인 1')
   expect(waitParts(NO_WAIT)).toBe('')
   setLang('en')
-  expect(waitParts({ ...NO_WAIT, offline: 1, total: 1 })).toBe('1 disconnected task')
+  expect(waitParts({ ...NO_WAIT, offline: 1 })).toBe('1 disconnected session')
   setLang('ko')
 })

@@ -17,7 +17,7 @@ const KO = {
   askReason: '추천 이유 한 줄',
   task:
     'Switchboard 작업 목록에 작업을 만들거나 갱신한다. 작업을 시작할 때, 단계(요구, 설계, 작업, 완료)가 바뀔 때, ' +
-    '지금 하는 일이 바뀔 때 부른다. 같은 title이면 같은 작업이다. why, what, result, artifact, tests, branch는 IDE 작업 머리에 ' +
+    '지금 하는 일이 바뀔 때 부른다. 같은 title이면 같은 작업이다. why, what, result, artifact, tests, branch는 Switchboard 작업 화면 머리에 ' +
     '보이는 요약이니 알게 되는 대로 채우고, 준 칸만 바뀐다.',
   taskTitle: '작업 제목. 같은 제목이면 같은 작업으로 갱신된다',
   taskNow: '지금 하는 일 한 줄',
@@ -44,19 +44,19 @@ const KO = {
   worktreeRepo: '레포 경로. 세션이 여러 레포의 상위 폴더에서 돌 때 그 안의 레포를 적는다 (생략하면 세션 폴더)',
   node:
     '노드 상태를 바꾼다. 서브에이전트를 노드에 보낼 때 "지금", 끝나면 "끝", 막히면 "실패"로 부른다. ' +
-    '노드를 맡기는 Agent 호출의 description은 "[작업 제목::노드 key] 할 일" 형식으로 써야 IDE 작업자 줄에 연결된다. ' +
+    '노드를 맡기는 Agent 호출의 description은 "[작업 제목::노드 key] 할 일" 형식으로 써야 Switchboard의 그 노드에 연결된다. ' +
     '끝난 노드를 다시 "지금"으로 바꾸면 회차가 올라간다(검토 지적 반영 등).',
   nodeTask: '작업 제목',
   nodeKey: '노드 key',
   nodeNote: '결과나 막힌 점 한 줄 (PR 번호, 시험 결과 등)',
   open:
-    'Switchboard의 다이나믹 디버깅 탭에서 개발 서버나 웹 페이지를 연다. 사용자가 "검수 앱 8951 열어줘"처럼 화면을 IDE에서 보자고 할 때 부른다. ' +
-    'url만 주면 그 주소를 열고, repo와 command를 함께 주면 개발 서버 대상으로 등록하거나 고친 뒤 IDE가 서버를 띄우고 응답하면 연다. ' +
-    '같은 포트나 같은 이름의 대상이 이미 있으면 그 대상을 쓴다. 이 도구로 맡긴 개발 서버는 IDE가 출력과 재시작을 관리한다.',
+    'Switchboard의 내장 브라우저에서 개발 서버나 웹 페이지를 연다. 사용자가 "검수 앱 8951 열어줘"처럼 화면을 보자고 할 때 부른다. ' +
+    'url만 주면 그 주소를 열고, repo와 command를 함께 주면 개발 서버 대상으로 등록하거나 고친 뒤 앱이 서버를 띄우고 응답하면 연다. ' +
+    '같은 포트나 같은 이름의 대상이 이미 있으면 그 대상을 쓴다. 이 도구로 맡긴 개발 서버는 앱이 출력과 재시작을 관리한다.',
   openUrl: '열 주소. 포트만 들었으면 http://127.0.0.1:포트',
   openName: '개발 서버 대상 이름 (예: 검수 앱 main). 같은 이름이나 같은 포트의 대상이 있으면 그 대상을 고친다',
   openRepo: '개발 서버를 띄울 레포 폴더. 상대 경로는 세션 폴더 기준 (command만 주면 세션 폴더)',
-  openCommand: '개발 서버를 띄우는 명령 (예: pnpm dev --port 8951). 주면 IDE가 서버를 새로 띄운다',
+  openCommand: '개발 서버를 띄우는 명령 (예: pnpm dev --port 8951). 주면 앱이 서버를 새로 띄운다',
   peers:
     'Switchboard에 연결된 다른 세션 목록을 본다: 세션 id, 프로젝트, 폴더, 에이전트, 지금 하는 작업. ' +
     '다른 프로젝트의 코드, API, 설정처럼 그 세션이 더 잘 아는 일이 생기면 먼저 부르고, 작업 제목과 폴더로 맞는 세션을 고른다.',
@@ -129,7 +129,7 @@ const EN: typeof KO = {
     'Creates or updates a task in the Switchboard task list. Call it when a task starts, when its stage changes ' +
     '(stage values: 요구 requirements, 설계 design, 작업 build, 완료 done), and when the current work changes. ' +
     'The same title means the same task. status values: 하는 중 active, 대기 waiting, 보관 archived. ' +
-    'why, what, result, artifact, tests and branch are the summary shown at the head of the task in the IDE: fill them in as you learn them; only the fields you pass change.',
+    'why, what, result, artifact, tests and branch are the summary shown at the head of the task in Switchboard: fill them in as you learn them; only the fields you pass change.',
   taskTitle: 'Task title. The same title updates the same task',
   taskNow: 'What is being done now, in one line',
   taskWhy: 'Why: the reason for this task, the user\'s request in one line',
@@ -157,19 +157,19 @@ const EN: typeof KO = {
   worktreeRepo: 'Repo path. Give it when the session runs in a folder above several repos: one of the repos inside it (the session folder when left out)',
   node:
     'Changes a node\'s status. Call it with "지금" (now) when sending a subagent to the node, "끝" (done) when it finishes, "실패" (failed) when it is blocked. ' +
-    'The description of the Agent call that takes the node must read "[task title::node key] what to do" to link to the worker row in the IDE. ' +
+    'The description of the Agent call that takes the node must read "[task title::node key] what to do" to link to that node in Switchboard. ' +
     'Setting a finished node back to "지금" raises its round (for example, to address review comments).',
   nodeTask: 'Task title',
   nodeKey: 'Node key',
   nodeNote: 'The result or what is blocking, in one line (PR number, test results and so on)',
   open:
-    'Opens a dev server or web page in the Switchboard dynamic debugging tab. Call it when the user asks to see a screen in the IDE, like "open the review app on 8951". ' +
-    'With url alone it opens that address; with repo and command as well it registers or updates a dev server target, and the IDE starts the server and opens the page once it answers. ' +
-    'A target with the same port or name is reused. The IDE manages the output and restarts of dev servers handed over with this tool.',
+    'Opens a dev server or web page in the browser built into Switchboard. Call it when the user asks to see a screen, like "open the review app on 8951". ' +
+    'With url alone it opens that address; with repo and command as well it registers or updates a dev server target, and the app starts the server and opens the page once it answers. ' +
+    'A target with the same port or name is reused. The app manages the output and restarts of dev servers handed over with this tool.',
   openUrl: 'Address to open. When only a port is given, http://127.0.0.1:<port>',
   openName: 'Dev server target name (e.g. review app main). A target with the same name or port is updated',
   openRepo: 'Repo folder to start the dev server in. A relative path is taken from the session folder (the session folder when only command is given)',
-  openCommand: 'Command that starts the dev server (e.g. pnpm dev --port 8951). When given, the IDE starts the server again',
+  openCommand: 'Command that starts the dev server (e.g. pnpm dev --port 8951). When given, the app starts the server again',
   peers:
     'Lists the other sessions connected to Switchboard: session id, project, folder, agent and the task each works on. ' +
     'Call it first when work comes up that another session knows better, such as the code, API or settings of another project, and pick the session by its task title and folder.',

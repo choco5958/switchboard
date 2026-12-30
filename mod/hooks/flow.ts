@@ -180,8 +180,11 @@ export function taskHead(task: FlowTask): string {
   return `#${task.number} ${task.title}`
 }
 
+// How a line joins what it says; Chinese and Japanese have a comma of their own.
+const COMMA: Record<Lang, string> = { ko: ', ', en: ', ', ja: '、', 'zh-CN': '，' }
+
 export function taskMeta(task: FlowTask, nodes: readonly FlowNode[] = [], lang: Lang = 'ko'): string {
-  return [task.branch, task.artifact, plannerOf(nodes, lang)].filter(Boolean).join(', ')
+  return [task.branch, task.artifact, plannerOf(nodes, lang)].filter(Boolean).join(COMMA[lang])
 }
 
 // Who laid out the plan. plan_nodes is the session's own tool, so a plan that

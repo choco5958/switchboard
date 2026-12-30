@@ -277,7 +277,7 @@ describe('pieces of the MCP server', () => {
         log: () => undefined,
       },
     )
-    const start = await session.onEvent({ kind: 'turnStart' })
+    const start = await session.onEvent({ kind: 'turnStart', prompt: '버튼을 고쳐 주세요' })
     // The questions still waiting go in with the prompt (the session has `prompt`).
     assert.match(start.context ?? '', /Q4 \[결제\] 어느 쪽\?/)
     await session.onEvent({ kind: 'toolStart' })
@@ -287,6 +287,8 @@ describe('pieces of the MCP server', () => {
     await session.onEvent({ kind: 'turnEnd', answer: '끝났습니다' })
     const activity = calls.filter(c => c.path === '/sessions/activity').map(c => `${c.body.state}:${c.body.openTools}`)
     assert.deepEqual(activity, ['working:0', 'working:1', 'working:0', 'idle:0'])
+    // The instruction names the session, once a turn.
+    assert.deepEqual(calls.filter(c => c.path === '/sessions/prompt').map(c => c.body.text), ['버튼을 고쳐 주세요'])
     const end = calls.find(c => c.path === '/messages/turn-end')!
     assert.equal(end.body.answer, '끝났습니다')
     assert.equal(end.body.aborted, false)

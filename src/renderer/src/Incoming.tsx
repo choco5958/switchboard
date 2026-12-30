@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { Question } from '../../shared/types'
 import { t } from '../../shared/i18n'
 import { sendAnswer } from './answer'
-import { optionsOf } from './model'
 import { useToast } from './parts'
-import { Badge, Button, IconButton, cx } from './ui'
+import { AskOptions } from './QuestionCard'
+import { Button, IconButton } from './ui'
 
 // A question that arrives while the person looks at something else (another session, home is
 // excluded since it lists every question) comes up in the corner, answerable with one press or
@@ -44,49 +44,31 @@ export function Incoming({
   // Gone once answered elsewhere, or once the person opened its session.
   const current = !quiet && shown && pending.some(q => q.id === shown.id) && shown.session_id !== watching ? shown : null
   if (!current) return null
-  const options = optionsOf(current)
   return (
     <aside className="incoming" role="alertdialog" aria-label={t('incoming.label', { where: where(current) })}>
-      <div className="incoming-head small">
-        <span className="incoming-dot" aria-hidden="true" />
-        <b>{t('incoming.title')}</b>
-        <span className="quiet">{where(current)}</span>
+      <header className="ask-head">
+        <span className="state-dot" data-state="question" aria-hidden="true" />
+        <b className="ask-kind">{t('incoming.title')}</b>
+        <span className="ask-from">{where(current)}</span>
         <span className="spacer" />
         <IconButton icon="close" size="sm" label={t('incoming.later')} onClick={() => setShown(null)} />
-      </div>
-      <h3 className="incoming-question">{current.question}</h3>
-      {current.reason && <p className="quiet small">{current.reason}</p>}
-      <div className="incoming-options">
-        {options.map(o => (
-          <Button
-            key={o.key}
-            size="sm"
-            className={cx('quick-option', o.key === current.recommend && 'recommended')}
-            title={o.label}
-            onClick={() => {
-              sendAnswer(current.id, o.key, '', toast)
-              setShown(null)
-            }}
-          >
-            <span className="mono-inline quick-key">{o.key}</span>
-            <span className="quick-label">{o.label}</span>
-            {o.key === current.recommend && (
-              <Badge tone="good" fill="solid">
-                {t('question.recommended')}
-              </Badge>
-            )}
-          </Button>
-        ))}
-      </div>
-      <div className="incoming-foot small">
-        <Button variant="link" size="sm" onClick={() => onOpen(current)}>
+      </header>
+      <h2 className="ask-title">{current.question}</h2>
+      <AskOptions
+        q={current}
+        onPick={key => {
+          sendAnswer(current.id, key, '', toast)
+          setShown(null)
+        }}
+      />
+      <footer className="ask-foot">
+        <Button variant="ghost" size="sm" onClick={() => onOpen(current)}>
           {t('incoming.open')}
         </Button>
-        <span className="spacer" />
         <Button variant="ghost" size="sm" onClick={() => setShown(null)}>
           {t('incoming.later')}
         </Button>
-      </div>
+      </footer>
     </aside>
   )
 }

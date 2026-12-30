@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentChoices, matchesAgent } from './Dock'
+import { agentChoices } from './Dock'
 
 const found = { found: { claude: '/usr/bin/claude', codex: '/usr/bin/codex', gemini: '/usr/bin/gemini', cursor: '/usr/bin/cursor-agent' } } as never
 const custom = [{ id: 'x', name: 'Mine', command: 'mine', mcp: 'none' }]
@@ -40,10 +40,10 @@ describe('the agent picker', () => {
     expect(agentChoices(null, [], true).every(c => c.installed)).toBe(true)
   })
 
-  it('filters by name or id, ignoring case and spaces', () => {
-    expect(matchesAgent({ kind: 'claude', label: 'Claude Code' }, 'claudecode')).toBe(true)
-    expect(matchesAgent({ kind: 'gemini', label: 'Gemini' }, 'GEM')).toBe(true)
-    expect(matchesAgent({ kind: 'codex', label: 'Codex' }, 'gem')).toBe(false)
-    expect(matchesAgent({ kind: 'codex', label: 'Codex' }, '')).toBe(true)
+  it('says how to install each one that is not here, Claude Code too', () => {
+    const none = agentChoices({ found: {} } as never, [], true)
+    expect(none.every(c => c.install)).toBe(true)
+    expect(none[0]!.install).toContain('claude.ai/install')
+    expect(agentChoices(found, custom, true).filter(c => c.installed).every(c => c.install === undefined)).toBe(true)
   })
 })

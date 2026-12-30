@@ -1,5 +1,5 @@
 import type { Agent, GraphNode, LogEvent, Question, Session, Task, TermInfo } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { listed, t } from '../../shared/i18n'
 
 // A task belongs to one session: two sessions in one project may well use the same task title.
 export function taskQuestions(questions: Question[], task: Task): Question[] {
@@ -27,7 +27,7 @@ export function artifactFromNotes(nodes: GraphNode[]): string {
       if (!seen.includes(pr)) seen.push(pr)
     }
   }
-  return seen.join(', ')
+  return listed(seen)
 }
 
 // The newest note that reads like a test run, in the languages sessions write in:
@@ -66,7 +66,7 @@ export function terminalOf(session: Pick<Session, 'cwd' | 'agent' | 'terminal'> 
 }
 
 // resetsAt comes as an ISO date or as epoch seconds (or milliseconds).
-export function resetText(resetsAt: string | number | undefined, now = Date.now()): string {
+export function resetText(resetsAt: string | number | undefined, now = Date.now(), words: 'time.resetsIn' | 'limit.liftsIn' | 'limit.lifts' | 'limit.liftsGoesOn' = 'time.resetsIn'): string {
   if (resetsAt === undefined || resetsAt === '') return ''
   const raw = typeof resetsAt === 'number' || /^\d+$/.test(resetsAt) ? Number(resetsAt) : Date.parse(resetsAt)
   if (!Number.isFinite(raw)) return ''
@@ -79,11 +79,11 @@ export function resetText(resetsAt: string | number | undefined, now = Date.now(
   const h = t('time.hours', { n: hours })
   const m = t('time.minutes', { n: rest })
   const parts = days > 0 ? [d, hours > 0 ? h : ''] : hours > 0 ? [h, m] : [m]
-  return t('time.resetsIn', { time: parts.filter(Boolean).join(' ') })
+  return t(words, { time: parts.filter(Boolean).join(' ') })
 }
 
-export const LIGHT_THEME = 'metro'
-const LIGHT_THEMES = new Set([LIGHT_THEME, 'a3light', 'solarizedlight', 'githublight'])
+export const LIGHT_THEME = 'a3light'
+const LIGHT_THEMES = new Set([LIGHT_THEME, 'metro', 'solarizedlight', 'githublight'])
 // A scheme with both a light and a dark version flips to its other half.
 const PAIRS: Record<string, string> = { a3: 'a3light', a3light: 'a3', solarizeddark: 'solarizedlight', solarizedlight: 'solarizeddark' }
 
@@ -99,9 +99,4 @@ export function flipTheme(current: string, lastDark: string | undefined, fallbac
     return { theme, lastDark: pair ?? lastDark ?? fallbackDark }
   }
   return { theme: pair ?? LIGHT_THEME, lastDark: current }
-}
-
-// "결정 1 (전체 3)" while one project is chosen.
-export function countLabel(label: string, total: number, scoped: number | null): string {
-  return scoped === null ? t('count.total', { label, total }) : t('count.scoped', { label, scoped, total })
 }

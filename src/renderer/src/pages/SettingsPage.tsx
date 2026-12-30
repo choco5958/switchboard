@@ -1,61 +1,61 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { DEFAULT_THEME, THEMES, applyTheme, themeLabel, themeOf } from '../theme'
-import { LANGS, isLang, resolveLang, t, type Key, type Lang } from '../../../shared/i18n'
+import { DEFAULT_LIGHT, DEFAULT_THEME, SYSTEM, THEMES, themeChoice, themeLabel } from '../theme'
+import { LANGS, isLang, resolveLang, t, type Key } from '../../../shared/i18n'
 import { useToast } from '../parts'
 import { AgentSettings } from './AgentSettings'
 import { AccountsSection } from './AccountsSection'
-import { RoutinesSection } from './RoutinesSection'
 import { TelegramSection } from './TelegramSection'
 import { MobileSection } from './MobileSection'
 import { UpdateSection } from './UpdateSection'
-import type { Routine, RoutineRun } from '../../../shared/types'
-import type { ProjectInfo } from '../../../shared/projects'
 import { saveSetting } from '../settings'
-import { CUSTOM_AGENTS_KEY, customAgents } from '../../../shared/agents'
 import { DECISION_KEYS_KEY } from '../QuestionCard'
-import { Button, More, SettingRow, Switch, cx, surfaceClass } from '../ui'
+import { ShortcutList } from '../flows'
+import { WorkFoldersSection } from '../WorkFolders'
+import { WORK_FOLDERS_KEY, workFolders } from '../../../shared/workFolders'
+import { Button, Choices, Fold, More, SettingGroup, SettingRow, Switch, cx } from '../ui'
 import { Icon } from '../Icons'
 
-// The settings screen, laid out as Orca's: a menu of sections in groups (with a search) where the
-// sidebar was, and the one section picked beside it, its title and what it is for above its rows.
+// The settings screen: a menu of sections in groups (with a search) where the sidebar was, and the
+// one section picked beside it, its title and what it is for above its rows.
 export type SettingsSection = { id: string; title: Key; hint?: Key; more?: Key; words: Key[] }
 export type SettingsGroup = { title: Key; sections: SettingsSection[] }
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
+    title: 'settings.groupLook',
+    sections: [
+      { id: 'settings-theme', title: 'settings.theme', hint: 'settings.themeHint', words: ['settings.themeSystem', 'theme.a3', 'theme.a3light', 'settings.themeMore'] },
+      { id: 'settings-lang', title: 'settings.language', hint: 'settings.languageHint', words: ['settings.languageSystem'] },
+    ],
+  },
+  {
     title: 'settings.groupAnswer',
     sections: [
+      { id: 'settings-notify', title: 'settings.notify', hint: 'settings.notifyHint', words: ['settings.notifyDone', 'settings.notifyTest'] },
       { id: 'settings-telegram', title: 'telegram.title', hint: 'telegram.hint', more: 'telegram.hintMore', words: ['telegram.connectBot', 'telegram.getCode'] },
-      { id: 'settings-mobile', title: 'mobile.title', hint: 'mobile.hint', more: 'mobile.hintMore', words: ['mobile.enable', 'mobile.recommended'] },
+      { id: 'settings-mobile', title: 'mobile.title', hint: 'mobile.hint', more: 'mobile.hintMore', words: ['mobile.enable', 'mobile.whereWifi', 'mobile.whereAny', 'mobile.devices'] },
     ],
   },
   {
     title: 'settings.groupAgents',
     sections: [
-      { id: 'settings-agents', title: 'agents.title', hint: 'agents.intro', more: 'agents.introMore', words: ['agents.showOthers', 'agents.findQuestions', 'agents.closeOnQuit', 'agents.secCli', 'agents.customTitle', 'agents.secAdd'] },
+      { id: 'settings-agents', title: 'agents.title', hint: 'agents.intro', more: 'agents.introMore', words: ['agents.showOthers', 'agents.findQuestions', 'agents.resumeLimited', 'agents.closeOnQuit', 'agents.secCli', 'agents.customTitle', 'agents.secAdd'] },
       { id: 'settings-accounts', title: 'accounts.title', hint: 'accounts.intro', more: 'accounts.introMore', words: ['accounts.add', 'accounts.active', 'accounts.login', 'accounts.default'] },
+      { id: 'settings-work', title: 'work.title', hint: 'work.hint', words: ['start.apart', 'work.remove'] },
       { id: 'settings-safety', title: 'settings.safety', hint: 'settings.safetyHint', words: ['agents.trustFolders', 'agents.codexApprovals', 'agents.geminiExtension', 'agents.browserLan'] },
-      { id: 'settings-routines', title: 'routines.title', hint: 'routines.hint', more: 'routines.hintMore', words: [] },
-    ],
-  },
-  {
-    title: 'settings.groupLook',
-    sections: [
-      { id: 'settings-theme', title: 'settings.theme', hint: 'settings.themeHint', words: ['settings.defaultTheme'] },
-      { id: 'settings-lang', title: 'settings.language', hint: 'settings.languageHint', words: ['settings.languageSystem'] },
-      { id: 'settings-keys', title: 'settings.keys', hint: 'settings.keysHint', words: ['settings.decisionKeysAnywhere'] },
     ],
   },
   {
     title: 'settings.groupApp',
     sections: [
+      { id: 'settings-keys', title: 'settings.keys', hint: 'settings.keysHint', words: ['settings.decisionKeysAnywhere', 'keys.new', 'keys.next', 'keys.palette'] },
       { id: 'settings-update', title: 'updates.title', hint: 'settings.updateHint', words: [] },
       { id: 'settings-dev', title: 'settings.dev', hint: 'settings.devHint', words: ['settings.devMenu'] },
     ],
   },
 ]
 
-export const FIRST_SECTION = 'settings-telegram'
+export const FIRST_SECTION = 'settings-theme'
 const ALL = SETTINGS_GROUPS.flatMap(group => group.sections)
 
 // A section that matches every word of the query in its title, its line or the names of its rows.
@@ -88,7 +88,7 @@ export function SettingsNav({ current, onPick, onBack }: { current: string; onPi
     if (found.length > 0 && !found.some(s => s.id === current)) onPick(found[0]!.id)
   }, [groups, current, onPick])
   return (
-    <aside className="sidebar settings-nav" aria-label={t('rail.settings')}>
+    <aside className="sidebar" aria-label={t('rail.settings')}>
       <div className="settings-nav-head">
         <Button variant="ghost" size="sm" className="settings-back" onClick={onBack}>
           <Icon name="collapse" size="sm" /> {t('settings.back')}
@@ -107,7 +107,7 @@ export function SettingsNav({ current, onPick, onBack }: { current: string; onPi
               <button
                 key={section.id}
                 type="button"
-                className={cx('side-item', section.id === current && 'on')}
+                className={cx('row side-item', section.id === current && 'on')}
                 aria-current={section.id === current ? 'page' : undefined}
                 onClick={() => onPick(section.id)}
               >
@@ -119,14 +119,6 @@ export function SettingsNav({ current, onPick, onBack }: { current: string; onPi
       </nav>
     </aside>
   )
-}
-
-// Tokens shown in each theme's swatch strip. The strip carries data-theme, so it shows that theme's own colors.
-const SWATCH = ['--bg', '--panel', '--line', '--text', '--accent', '--good', '--warn', '--bad']
-
-// The gallery is a rail tab; pressing its rail button opens it without reaching into App.
-function openGallery() {
-  document.querySelector<HTMLButtonElement>('.rail-button[data-rail="gallery"]')?.click()
 }
 
 // A section's frame: its title and what it is for, then its rows. `bands`: the body is already
@@ -148,187 +140,153 @@ function Frame({ section, bands, children }: { section: SettingsSection; bands?:
   )
 }
 
-export function SettingsPage({
-  section = FIRST_SECTION,
-  settings = {},
-  routines = [],
-  runs = [],
-  projects = [],
-}: {
-  section?: string
-  settings?: Record<string, unknown>
-  routines?: Routine[]
-  runs?: RoutineRun[]
-  projects?: ProjectInfo[]
-}) {
+// A theme as a small picture of the app: its sidebar with a lit lamp, its text, its accent. The
+// picture carries data-theme, so it is drawn from that theme's own tokens.
+function ThemeShot({ theme }: { theme: string }) {
+  return (
+    <span className="theme-shot" data-theme={theme} aria-hidden="true">
+      <span className="shot-side">
+        <i className="shot-lamp" />
+        <i />
+        <i />
+      </span>
+      <span className="shot-main">
+        <i />
+        <i />
+        <i className="shot-button" />
+      </span>
+    </span>
+  )
+}
+
+function ThemeOption({ id, label, on, onPick }: { id: string; label: string; on: boolean; onPick: (id: string) => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className="theme-option" onClick={() => onPick(id)}>
+      {id === SYSTEM ? (
+        <span className="shot-pair">
+          <ThemeShot theme={DEFAULT_LIGHT} />
+          <ThemeShot theme={DEFAULT_THEME} />
+        </span>
+      ) : (
+        <ThemeShot theme={id} />
+      )}
+      <span className="theme-label">{label}</span>
+    </button>
+  )
+}
+
+// Whether the app says when a session is done, and a try of the computer's own notifications: a
+// computer that keeps them back does so silently.
+function NotifySection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   const toast = useToast()
-  const devMenu = settings.devMenu === true
-  const saved = themeOf(settings.theme)
-  const [chosen, setChosen] = useState<string | null>(null)
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
-  const [error, setError] = useState('')
-  const current = chosen ?? saved
-  // The pick shows at once; once the saved theme is the same, the saved one rules again, so a
-  // theme changed elsewhere (the top bar's light and dark button) shows here too.
-  useEffect(() => {
-    if (chosen !== null && chosen === saved) setChosen(null)
-  }, [chosen, saved])
-  const isDefault = settings.theme === undefined && current === DEFAULT_THEME
-
-  const save = async (value: string | null) => {
-    const next = themeOf(value)
-    setChosen(next)
-    applyTheme(next)
-    setStatus('saving')
-    setError('')
-    const reply = await saveSetting('theme', value)
-    if (reply.ok) return setStatus('saved')
-    setChosen(null)
-    applyTheme(saved)
-    setStatus('idle')
-    setError(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }))
+  const [tried, setTried] = useState(false)
+  const test = async () => {
+    if (await window.ide.testNotice()) setTried(true)
+    else toast(t('settings.notifyNone'), 'bad')
   }
+  return (
+    <>
+      <SettingRow title={t('settings.notifyDone')} hint={t('settings.notifyDoneHint')}>
+        <Switch checked={on} onChange={() => onChange(!on)} label={t('settings.notifyDone')} />
+      </SettingRow>
+      <SettingRow title={t('settings.notifyTest')} hint={t(tried ? 'settings.notifyTried' : 'settings.notifyTestHint')}>
+        <Button onClick={() => void test()}>{t('settings.notifySend')}</Button>
+      </SettingRow>
+    </>
+  )
+}
 
-  // Feature area: UI language. The app redraws as soon as the bridge reports the new setting.
+const BASIC: string[] = [DEFAULT_LIGHT, DEFAULT_THEME]
+
+export function SettingsPage({ section = FIRST_SECTION, settings = {}, theme }: { section?: string; settings?: Record<string, unknown>; theme?: string }) {
+  const toast = useToast()
+  // A setting is shown as chosen at once (settings.ts); one that could not be saved says so.
+  const save = async (key: string, value: unknown) => {
+    const reply = await saveSetting(key, value)
+    if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
+  }
+  const choice = themeChoice(settings.theme)
+  const pickTheme = (id: string) => void save('theme', id === SYSTEM ? null : id)
   const lang = resolveLang(settings.lang, navigator.language)
-  const langSet = isLang(settings.lang)
-  const saveLang = async (value: Lang | null) => {
-    const reply = await saveSetting('lang', value)
-    if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
-  }
-
-  // The component gallery in the rail is for building the IDE itself; off unless asked for.
-  const toggleDevMenu = async () => {
-    const reply = await saveSetting('devMenu', devMenu ? null : true)
-    if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
-  }
-
-  // The decision card's single-letter keys: only while the card has focus (the default), or anywhere.
+  const system = LANGS.find(one => one.id === resolveLang(undefined, navigator.language))!
   const keysAnywhere = settings[DECISION_KEYS_KEY] === true
-  const toggleKeys = async () => {
-    const reply = await saveSetting(DECISION_KEYS_KEY, keysAnywhere ? null : true)
-    if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
-  }
+  // The catalog of parts is for building the app itself; off unless asked for.
+  const devMenu = settings.devMenu === true
 
   const shown = ALL.find(s => s.id === sectionOf(section))!
+  const bands = ['settings-theme', 'settings-mobile', 'settings-telegram', 'settings-agents', 'settings-accounts', 'settings-safety', 'settings-keys'].includes(shown.id)
   const body = (): ReactNode => {
     switch (shown.id) {
+      case 'settings-theme':
+        return (
+          <>
+            <div className="theme-list theme-basic" role="radiogroup" aria-label={t('settings.theme')}>
+              {[SYSTEM, ...BASIC].map(id => (
+                <ThemeOption key={id} id={id} on={id === choice} label={id === SYSTEM ? t('settings.themeSystem') : themeLabel(THEMES.find(one => one.id === id)!)} onPick={pickTheme} />
+              ))}
+            </div>
+            <Fold title={t('settings.themeMore')} open={theme !== undefined && !BASIC.includes(theme)}>
+              <div className="theme-list" role="radiogroup" aria-label={t('settings.themeMore')}>
+                {THEMES.filter(one => !BASIC.includes(one.id)).map(one => (
+                  <ThemeOption key={one.id} id={one.id} on={one.id === choice} label={themeLabel(one)} onPick={pickTheme} />
+                ))}
+              </div>
+            </Fold>
+          </>
+        )
+      case 'settings-lang':
+        return (
+          <Choices
+            label={t('settings.language')}
+            value={isLang(settings.lang) ? lang : SYSTEM}
+            onChange={key => void save('lang', key === SYSTEM ? null : key)}
+            items={[{ key: SYSTEM as string, label: t('settings.languageSystem'), hint: system.label }, ...LANGS.map(one => ({ key: one.id as string, label: one.label, lang: one.id }))]}
+          />
+        )
+      case 'settings-notify':
+        return <NotifySection on={settings.notifyDone !== false} onChange={on => void save('notifyDone', on ? null : false)} />
       case 'settings-telegram':
         return <TelegramSection />
       case 'settings-mobile':
         return <MobileSection />
-      case 'settings-routines':
-        return <RoutinesSection routines={routines} runs={runs} projects={projects} customs={customAgents(settings[CUSTOM_AGENTS_KEY])} />
+      case 'settings-agents':
+        return <AgentSettings settings={settings} part="cli" />
+      case 'settings-safety':
+        return <AgentSettings settings={settings} part="safety" />
+      case 'settings-work':
+        return <WorkFoldersSection folders={workFolders(settings[WORK_FOLDERS_KEY])} />
+      case 'settings-accounts':
+        return <AccountsSection />
       case 'settings-update':
         return <UpdateSection />
       case 'settings-keys':
         return (
-          <SettingRow title={t('settings.decisionKeysAnywhere')} hint={t('settings.decisionKeysAnywhereHint')}>
-            <Switch checked={keysAnywhere} onChange={() => void toggleKeys()} label={t('settings.decisionKeysAnywhere')} />
-          </SettingRow>
+          <>
+            <SettingGroup>
+              <SettingRow title={t('settings.decisionKeysAnywhere')} hint={t('settings.decisionKeysAnywhereHint')}>
+                <Switch checked={keysAnywhere} onChange={() => void save(DECISION_KEYS_KEY, keysAnywhere ? null : true)} label={t('settings.decisionKeysAnywhere')} />
+              </SettingRow>
+            </SettingGroup>
+            <div className="settings-keys">
+              <ShortcutList keysAnywhere={keysAnywhere} />
+            </div>
+          </>
         )
       case 'settings-dev':
         return (
           <SettingRow title={t('settings.devMenu')} hint={t('settings.devMenuHint')}>
-            <Switch checked={devMenu} onChange={() => void toggleDevMenu()} label={t('settings.devMenu')} />
+            <Switch checked={devMenu} onChange={() => void save('devMenu', devMenu ? null : true)} label={t('settings.devMenu')} />
           </SettingRow>
-        )
-      case 'settings-lang':
-        return (
-          <>
-            <div className="lang-list" role="radiogroup" aria-label={t('settings.language')}>
-              {LANGS.map(one => (
-                <button
-                  key={one.id}
-                  type="button"
-                  role="radio"
-                  lang={one.id}
-                  className={surfaceClass({ on: one.id === lang }, 'lang-option')}
-                  aria-checked={one.id === lang}
-                  onClick={() => void saveLang(one.id)}
-                >
-                  {one.label}
-                </button>
-              ))}
-            </div>
-            <p className="quiet small">
-              {langSet ? (
-                <Button variant="link" size="sm" className="inline-link" onClick={() => void saveLang(null)}>
-                  {t('settings.languageSystem')}
-                </Button>
-              ) : (
-                t('settings.languageFollowing')
-              )}
-            </p>
-          </>
-        )
-      case 'settings-theme':
-        return (
-          <>
-            <div className="theme-list">
-              {THEMES.map(theme => (
-                <button
-                  key={theme.id}
-                  type="button"
-                  className={surfaceClass({ on: theme.id === current }, 'theme-option')}
-                  aria-pressed={theme.id === current}
-                  disabled={status === 'saving'}
-                  onClick={() => void save(theme.id)}
-                >
-                  <span className="swatch" data-theme={theme.id}>
-                    {SWATCH.map(token => (
-                      <i key={token} style={{ background: `var(${token})` }} />
-                    ))}
-                  </span>
-                  <span className="theme-label">
-                    {themeLabel(theme)} <span className="quiet small mono-inline">({theme.id})</span>
-                  </span>
-                  {theme.id === current && <span className="quiet small">{t('settings.inUse')}</span>}
-                </button>
-              ))}
-            </div>
-            {(devMenu || import.meta.env.DEV) && (
-              <p className="quiet small">
-                <Button variant="link" size="sm" className="inline-link" onClick={openGallery}>
-                  {t('settings.galleryLink')}
-                </Button>
-              </p>
-            )}
-            <div className="actions">
-              <Button disabled={status === 'saving' || isDefault} onClick={() => void save(null)}>
-                {t('settings.defaultTheme')}
-              </Button>
-              {status === 'saving' && <span className="quiet small">{t('settings.saving')}</span>}
-              {status === 'saved' && <span className="answered small">{t('settings.saved')}</span>}
-              {error && <span className="error small">{error}</span>}
-            </div>
-          </>
         )
       default:
         return null
     }
   }
-
-  if (shown.id === 'settings-accounts')
-    return (
-      <div className="settings-screen">
-        <Frame section={shown} bands>
-          <AccountsSection />
-        </Frame>
-      </div>
-    )
-  if (shown.id === 'settings-agents' || shown.id === 'settings-safety')
-    return (
-      <div className="settings-screen">
-        <Frame section={shown} bands>
-          <AgentSettings settings={settings} part={shown.id === 'settings-safety' ? 'safety' : 'cli'} />
-        </Frame>
-      </div>
-    )
   return (
     <div className="settings-screen">
-      <Frame section={shown}>{body()}</Frame>
+      <Frame section={shown} bands={bands}>
+        {body()}
+      </Frame>
     </div>
   )
 }
-

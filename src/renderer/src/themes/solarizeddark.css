@@ -3,7 +3,6 @@
    Green, yellow and red are lightened (#90a600, #c29300, #e87977) to reach 4.5:1 on base02;
    badge text is black because base03 stays under 4.5:1 on the Solarized accents. */
 [data-theme='solarizeddark'] {
-  --task-0: #268bd2; --task-1: #2aa198; --task-2: #859900; --task-3: #b58900; --task-4: #d33682; --task-5: #6c71c4;
   --bg: #002b36;
   --panel: #073642;
   --panel-2: #04313d;
@@ -27,5 +26,4 @@
   --term-12: #839496; --term-13: #6c71c4; --term-14: #93a1a1; --term-15: #fdf6e3;
   --term-cursor: #93a1a1;
   --term-selection: #073642;
-  --tab-indicator: inset 0 -2px 0 var(--accent);
 }
