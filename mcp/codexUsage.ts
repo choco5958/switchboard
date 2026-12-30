@@ -4,7 +4,7 @@
 // the person's own Codex login, and ends with it.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync, readSync } from 'node:fs'
-import { createInterface } from 'node:readline'
+import { readLines } from '../src/shared/lines.ts'
 
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string }
 
@@ -88,7 +88,7 @@ export function watchCodexUsage(argv: string[], env: NodeJS.ProcessEnv, report: 
   child.on('exit', () => {
     if (timer) clearInterval(timer)
   })
-  createInterface({ input: child.stdout! }).on('line', line => {
+  readLines(child.stdout!, line => {
     let m: Json
     try {
       m = object(JSON.parse(line))

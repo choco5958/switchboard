@@ -9,13 +9,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
-import { createInterface } from 'node:readline'
 import { SESSION_HEADER, requestTarget, resolveEndpoint, startCommand, usesTcp } from '../bridge/endpoint.ts'
 import { pendingLine, takenText } from '../mod/hooks/batch.ts'
 import { langFromLocale, langOfState, osLocale, t, type Key, type Lang, type Vars } from '../mod/hooks/i18n.ts'
 import { waitApproval } from '../mod/hooks/approval.ts'
 import { codexArgv, watchCodexUsage } from './codexUsage.ts'
 import { HOOK_WAIT_MS, PASS, copilotAnswer, hookSocket, sameTerminal, type HookAnswer, type HookAsk, type HookEvent, type HookEventReply, type HookRequest } from './permission.ts'
+import { readLines } from '../src/shared/lines.ts'
 import { BROWSER_TOOLS, cancelText, delegatedText, openBody, openResultText, openToolDef, peersText, sentText, toolDefs, worktreeRoot, type Peer, type ToolDef } from '../mod/hooks/tools.ts'
 
 export { takenText }
@@ -601,11 +601,13 @@ export async function idleHandle(message: Message): Promise<Response | undefined
 
 const started = import.meta.main ? parseOptions(process.argv.slice(2), process.env, process.cwd()) : null
 if (started?.appOnly && !(started.terminal && started.extensionRun)) {
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-  lines.on('line', line => {
-    if (line.trim()) void answerLine(line, idleHandle).then(reply => reply !== undefined && process.stdout.write(`${JSON.stringify(reply)}\n`))
-  })
-  lines.on('close', () => process.exit(0))
+  readLines(
+    process.stdin,
+    line => {
+      if (line.trim()) void answerLine(line, idleHandle).then(reply => reply !== undefined && process.stdout.write(`${JSON.stringify(reply)}\n`))
+    },
+    () => process.exit(0),
+  )
 } else if (started) {
   const options = started
   const session = createSession(options, {
@@ -638,20 +640,23 @@ if (started?.appOnly && !(started.terminal && started.extensionRun)) {
     if (hooks && process.platform !== 'win32') rmSync(hookSocket(options.home, options.terminal), { force: true })
     process.exit(0)
   }
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-  lines.on('line', line => {
-    if (!line.trim()) return
-    running += 1
-    void answerLine(line, session.handle, session.lang())
-      .then(write)
-      .finally(() => {
-        running -= 1
-        finish()
-      })
-  })
-  lines.on('close', () => {
-    closed = true
-    finish()
-  })
+  // Not node:readline: it would cut a request at a U+2028 in a question or a message (src/shared/lines.ts).
+  readLines(
+    process.stdin,
+    line => {
+      if (!line.trim()) return
+      running += 1
+      void answerLine(line, session.handle, session.lang())
+        .then(write)
+        .finally(() => {
+          running -= 1
+          finish()
+        })
+    },
+    () => {
+      closed = true
+      finish()
+    },
+  )
   process.stdout.on('error', () => process.exit(0))
 }

@@ -5,9 +5,9 @@ import { request } from 'node:http'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { createBridge, listen } from '../bridge/server.ts'
 import { toolDefs } from '../mod/hooks/tools.ts'
+import { readLines } from '../src/shared/lines.ts'
 import { answerLine, idleHandle, mcpTools, createSession, parseOptions, takenText, type Reply } from './server.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'sb-mcp-'))
@@ -38,7 +38,7 @@ function client(args: string[]) {
   })
   children.push(child)
   const waiting = new Map<number, (reply: any) => void>()
-  createInterface({ input: child.stdout }).on('line', line => {
+  readLines(child.stdout, line => {
     const reply = JSON.parse(line)
     waiting.get(reply.id)?.(reply)
   })
@@ -196,6 +196,21 @@ describe('the MCP server against a test bridge', () => {
     const session = (await call('GET', '/state')).json.sessions.find((s: { terminal: string }) => s.terminal === 'r1-t4')
     assert.equal(session.agent, 'gemini')
     await c.close()
+  })
+
+  // Text pasted from a document or a web page carries U+2028 and U+2029, and JSON writes them as
+  // they are: read with node:readline, such a request came as two broken lines and got no answer.
+  test('a request holding a line or paragraph separator is one line and is answered', async () => {
+    const c = client(['--agent', 'codex'])
+    const question = '첫 줄\u2028둘째 줄\u2029셋째 줄'
+    const raw = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_decision', arguments: { question, options: [{ key: 'a', label: '예' }] } } })
+    assert.ok(raw.includes('\u2028') && raw.includes('\u2029'))
+    const asked = await Promise.race([c.tool('ask_decision', { question, options: [{ key: 'a', label: '예' }] }), new Promise<null>(resolve => setTimeout(() => resolve(null), 5000))])
+    assert.ok(asked, 'the request got no answer')
+    const id = Number(/Q(\d+)/.exec(asked.text)?.[1])
+    const row = (await call('GET', '/state')).json.questions.find((q: { id: number }) => q.id === id)
+    assert.equal(row.question, question)
+    assert.equal(await c.close(), 0)
   })
 })
 

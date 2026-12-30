@@ -6,7 +6,7 @@
 // own /hooks review does. Nothing else in the file changes, and no hook runs untrusted
 // (--dangerously-bypass-hook-trust would let every hook of the run do so).
 import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
+import { readLines } from '../shared/lines'
 
 type Json = Record<string, unknown>
 const object = (value: unknown): Json => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : {})
@@ -51,7 +51,7 @@ export function trustCodexHook(codex: string[], overrides: string[], command: st
         pending.set(id, done)
         write({ id, method, params })
       })
-    createInterface({ input: child.stdout }).on('line', line => {
+    readLines(child.stdout, line => {
       try {
         const m = object(JSON.parse(line))
         if (typeof m.id === 'number' && m.method === undefined && pending.has(m.id)) {

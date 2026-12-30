@@ -8,7 +8,6 @@
 // To Rust: result {id, value | error}, emit {channel, payload} (an event for the page), os {id?,
 // op, ...} (something only the shell can do), ready once the app has started, and quitDone.
 
-import { createInterface } from 'node:readline'
 import type { AppKey } from '../main/appKey'
 import type { IdleState, Platform, PowerEvent, QuitHook } from '../main/platform'
 import { usePlatform } from '../main/platform'
@@ -19,6 +18,7 @@ import { registerUpdates, startHostUpdates } from '../main/updateFlow'
 import { useTestReleases } from '../main/updateSignature'
 import { resolveLang, setLang } from '../shared/i18n'
 import { decodeArgs } from '../shared/ideCalls'
+import { readLines } from '../shared/lines'
 
 // What the shell knows at the start, as SWITCHBOARD_HOST (JSON).
 type HostInfo = {
@@ -164,7 +164,8 @@ async function onMessage(message: Record<string, any>): Promise<void> {
   } else if (message.t === 'quit') await quitting()
 }
 
-createInterface({ input: process.stdin }).on('line', line => {
+// Not node:readline: it would cut a message at a U+2028 in what the person typed or the page holds.
+readLines(process.stdin, line => {
   if (!line.trim()) return
   let message: Record<string, unknown>
   try {
