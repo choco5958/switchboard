@@ -40,8 +40,44 @@ test('credentials are masked as they come in', () => {
   expect(maskSecrets('keyboard shortcuts: 12')).toBe('keyboard shortcuts: 12')
 })
 
+test('a password typed on a command line is masked, a variable or a prompt is not', () => {
+  for (const [raw, masked] of [
+    ['sshpass -p hunter22 ssh me@host', 'sshpass -p *** ssh me@host'],
+    ["sshpass -p 'two words' ssh me@host", 'sshpass -p *** ssh me@host'],
+    ['mysql -u root -phunter22 app', 'mysql -u root -p*** app'],
+    ['mysqldump \\\n  -h db -phunter22 app', 'mysqldump \\\n  -h db -p*** app'],
+    ['redis-cli -h cache -a hunter22 ping', 'redis-cli -h cache -a *** ping'],
+    ['curl -s -u admin:hunter22 https://x.example', 'curl -s -u admin:*** https://x.example'],
+    ['tool login --password hunter22', 'tool login --password ***'],
+    ['tool --auth-token "abc def" run', 'tool --auth-token *** run'],
+  ] as const) expect(maskSecrets(raw), raw).toBe(masked)
+  for (const same of [
+    'sshpass -p "$PW" ssh me@host',
+    'mysql -u root -p app',
+    'docker run --name mysql -p3306:3306 mysql:8',
+    'curl -u "$USER:$PASS" https://x.example',
+    'redis-cli -h cache ping',
+    'pass --token to log in',
+    'tool --password --verbose',
+  ]) expect(maskSecrets(same), same).toBe(same)
+})
+
+test("a person's numbers are masked, other long numbers stay", () => {
+  for (const [raw, masked] of [
+    ['주민번호 900101-1234567 확인', '주민번호 *** 확인'],
+    ['카드 4242 4242 4242 4242', '카드 ***'],
+    ['card 4242424242424242', 'card ***'],
+    ['010-1234-5678로 보낼까요?', '***-5678로 보낼까요?'],
+    ['+82 10-1234-5678', '***-5678'],
+    ['01012345678', '***-5678'],
+  ] as const) expect(maskSecrets(raw), raw).toBe(masked)
+  for (const same of ['4242 4242 4242 4243', '1798593334000', '20261230-1234567', 'id 3f01012345678a', '2026-12-30 10:15', '02-123-4567']) {
+    expect(maskSecrets(same), same).toBe(same)
+  }
+})
+
 test('masking stays fast on long hostile input', () => {
-  for (const hostile of ['key='.repeat(50_000), `${'a'.repeat(40)}token`.repeat(5000), `${'x://'.repeat(30_000)}`, `-----BEGIN PRIVATE KEY-----${'a'.repeat(200_000)}`]) {
+  for (const hostile of ['key='.repeat(50_000), `${'a'.repeat(40)}token`.repeat(5000), `${'x://'.repeat(30_000)}`, `-----BEGIN PRIVATE KEY-----${'a'.repeat(200_000)}`, 'mysql '.repeat(20_000), 'curl -u '.repeat(20_000), ' --a-b-c-password'.repeat(10_000), '4242 '.repeat(40_000), '010-'.repeat(50_000)]) {
     const started = performance.now()
     maskSecrets(hostile)
     expect(performance.now() - started).toBeLessThan(500)

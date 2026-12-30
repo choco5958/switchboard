@@ -18,9 +18,42 @@ export function consoleLevel(level: unknown): PageLogEntry['level'] | null {
   return null
 }
 
+// A value typed on a command line: quoted, or up to the next space. One that is a variable stays.
+const ARG = String.raw`(?!"?[$<])(?:"[^"\n]{1,200}"|'[^'\n]{1,200}'|[^\s"'-][^\s"']{0,200})`
+// The rest of one command, over lines joined with a backslash, up to a flag.
+const UPTO = String.raw`\b(?:\\\r?\n|[^\n]){0,400}?\s`
+const ON_COMMAND_LINE: RegExp[] = [
+  new RegExp(String.raw`(\bsshpass\s{1,9}-p\s{0,9})${ARG}`, 'g'),
+  // -p with a space asks for the password: the next word is a database. -p3306:3306 is a port of docker's.
+  new RegExp(String.raw`(\b(?:mysql(?:dump|admin|import)?|mariadb(?:-dump|-admin)?)${UPTO}-p)(?!\d{1,5}:)${ARG}`, 'g'),
+  new RegExp(String.raw`(\bredis-cli${UPTO}(?:-a|--pass)\s{1,9})${ARG}`, 'g'),
+  new RegExp(String.raw`(\bcurl${UPTO}(?:-u|--user)[ =]{0,9}["']?[^\s:"']{0,100}:)(?!\$)[^\s"']{1,200}`, 'g'),
+  // Any command's --password value. Letters alone may be the next word of a sentence.
+  /(\s--(?:[a-z]{1,20}-){0,3}(?:password|passwd|token|secret|api-key|secret-key|access-key)\s{1,9})(?!"?[$<])(?:"[^"\n]{1,200}"|'[^'\n]{1,200}'|(?=[^\s"']{0,200}[0-9A-Z!@#%^&*+=~])[^\s"'-][^\s"']{0,200})/g,
+]
+
+// The check digit of a card number: one digit in ten passes by chance.
+function luhn(digits: string): boolean {
+  let sum = 0
+  for (let i = 0; i < digits.length; i++) {
+    const d = Number(digits[digits.length - 1 - i]) * (i % 2 ? 2 : 1)
+    sum += d > 9 ? d - 9 : d
+  }
+  return sum % 10 === 0
+}
+
+// Numbers that are a person's: Korean resident registration numbers, card numbers, and Korean
+// mobile numbers, whose last four digits stay so the person can tell which one is meant.
+function maskNumbers(text: string): string {
+  return text
+    .replace(/(?<![\w-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-8]\d{6}(?![\w-])/g, '***')
+    .replace(/(?<![\w-])(?:[3-69]\d{3}([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d{2}([ -]?)\d{6}\2\d{5})(?![\w-])/g, card => (luhn(card.replace(/\D/g, '')) ? '***' : card))
+    .replace(/(?<![\w-])(?:\+82[ .-]?1|01)[016789][ .-]?\d{3,4}[ .-]?(\d{4})(?![\w-])/g, '***-$1')
+}
+
 // Every pattern is bounded or anchored on a fixed prefix, so the time stays linear in the text.
 export function maskSecrets(text: string): string {
-  return text
+  const named = text
     .replace(/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)/g, '-----BEGIN PRIVATE KEY----- *** -----END PRIVATE KEY-----')
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 ***')
     // name=value, name: value, "name": "value", at a line start too: API_KEY=, DB_PASSWORD=, X-Api-Key:
@@ -31,6 +64,7 @@ export function maskSecrets(text: string): string {
     .replace(/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, '$1***')
     .replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, 'AIza***')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, 'eyJ***')
+  return maskNumbers(ON_COMMAND_LINE.reduce((out, pattern) => out.replace(pattern, '$1***'), named))
 }
 
 function clip(text: string): string {

@@ -326,7 +326,7 @@ Text sent with this command reaches the session marked as input from a shell, ne
 - **Sessions cannot pose as you.** Text from shell commands is marked with its source and fenced, and acting for a session needs the token it got at registration.
 - **Phones**: requests and replies are encrypted with a key per phone (ChaCha20-Poly1305) and cannot be replayed. Only phones paired over Tailscale HTTPS can allow permission asks.
 - **Remote approval** shows the command itself and settings such as sandbox off. Requests that cannot be shown in full and commands to run outside the sandbox are asked in the terminal only.
-- **What leaves the computer**: with Telegram connected, questions and permission asks pass through Telegram's servers; phone notifications pass through push servers. Values that look like tokens are masked, and notification content is encrypted so push servers cannot read it. Your account email is masked on screen and sent nowhere.
+- **What leaves the computer**: with Telegram connected, questions and permission asks pass through Telegram's servers; phone notifications pass through push servers. Values that look like tokens, passwords typed on a command line, Korean resident registration numbers, card numbers and Korean mobile numbers (all but the last four digits) are masked, and notification content is encrypted so push servers cannot read it. Your account email is masked on screen and sent nowhere.
 
 <details>
 <summary><b>More on security</b></summary>
