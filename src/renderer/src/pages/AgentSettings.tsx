@@ -8,7 +8,7 @@ import { Icon } from '../Icons'
 import { t } from '../../../shared/i18n'
 import { tx } from '../tx'
 import { saveSetting } from '../settings'
-import { BROWSER_LAN_KEY } from '../agentBrowser'
+import { BROWSER_LAN_KEY, FIND_QUESTIONS_KEY } from '../agentBrowser'
 import { RiskyConfirm } from '../flows'
 
 // Settings for agent CLIs other than Claude Code: which presets are installed, and
@@ -23,6 +23,7 @@ export function AgentSettings({ settings, part = 'cli' }: { settings: Record<str
   const codexApprovals = settings[CODEX_APPROVALS_KEY] === true
   const geminiExtension = settings[GEMINI_EXTENSION_KEY] === true
   const browserLan = settings[BROWSER_LAN_KEY] === true
+  const findQuestions = settings[FIND_QUESTIONS_KEY] === true
   // null until known: where no terminal host runs (Windows), terminals always close with the app.
   const [keeps, setKeeps] = useState<boolean | null>(null)
   const [found, setFound] = useState<AgentDetect | null>(null)
@@ -66,6 +67,11 @@ export function AgentSettings({ settings, part = 'cli' }: { settings: Record<str
   const toggleBrowserLan = async (confirmed = false) => {
     if (!browserLan && !confirmed) return setConfirming('lan')
     const reply = await saveSetting(BROWSER_LAN_KEY, browserLan ? null : true)
+    if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
+  }
+
+  const toggleFindQuestions = async () => {
+    const reply = await saveSetting(FIND_QUESTIONS_KEY, findQuestions ? null : true)
     if (!reply.ok) toast(t('common.saveFailed', { error: String(reply.json.error ?? reply.status) }), 'bad')
   }
 
@@ -130,6 +136,9 @@ export function AgentSettings({ settings, part = 'cli' }: { settings: Record<str
       <SettingGroup title={t('agents.secDock')}>
         <SettingRow title={t('agents.showOthers')} hint={t('agents.showOthersHint')}>
           <Switch checked={showOthers} onChange={() => void toggleOthers()} label={t('agents.showOthers')} />
+        </SettingRow>
+        <SettingRow title={t('agents.findQuestions')} hint={t('agents.findQuestionsHint')} more={t('agents.findQuestionsHintMore')}>
+          <Switch checked={findQuestions} onChange={() => void toggleFindQuestions()} label={t('agents.findQuestions')} />
         </SettingRow>
         {keeps === true && (
           <SettingRow title={t('agents.closeOnQuit')} hint={t('agents.closeOnQuitHint')} more={t('agents.closeOnQuitHintMore')}>

@@ -87,6 +87,7 @@ export type Question = {
   delivered: number
   turn_id: string
   forwarded_to?: string // the session the person handed it to, '' when none
+  found?: number // 1: asked in the session's answer, found there and not posted by it
 }
 
 export type LogEvent = {

@@ -108,6 +108,8 @@ export const zhCN: Dict = {
   'mod.denyPaused': '已从 IDE 暂停。请不要使用工具，等待恢复消息。',
   'mod.agentStart': '开始：{text}',
   'mod.agentEnd': '完成：{text}',
+  'mod.askedYes': '是',
+  'mod.askedNo': '否',
   'log.bridgeStart': 'ide-bridge：无法启动桥接。{error}',
   'log.subscriptionLost': 'ide-bridge：订阅已断开。{error}',
   'log.badFrame': 'ide-bridge：无法读取收到的内容。{error}',

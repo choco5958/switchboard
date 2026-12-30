@@ -171,6 +171,7 @@ export function QuestionCard({
         </Badge>
       </div>
       <h1>{q.question}</h1>
+      {q.found === 1 && <p className="quiet small">{t('question.found')}</p>}
       {q.task_title && !docked && <p className="quiet small">{t('question.task', { task: q.task_title })}</p>}
       {/* renderMarkdown escapes every character of the body before adding its own few tags. */}
       {q.body && <div className="body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(q.body) }} />}

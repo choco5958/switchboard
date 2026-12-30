@@ -48,6 +48,8 @@ export const FILE_NOTE =
 // too. Off unless set: a router's or a NAS's admin page lives there, and this browser keeps
 // its sign-ins.
 export const BROWSER_LAN_KEY = 'agentBrowserLan'
+// Questions a session asks in its answer's text go to the decision queue too (mod/hooks/register.ts findAsked reads it by this name).
+export const FIND_QUESTIONS_KEY = 'findQuestions'
 
 // The address a navigation event moved the shown page to, or null when only a frame inside
 // the page moved: an embedded frame's route change (did-navigate-in-page fires for every

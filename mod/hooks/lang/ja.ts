@@ -108,6 +108,8 @@ export const ja: Dict = {
   'mod.denyPaused': 'IDE から一時停止しました。ツールを使わず、再開のメッセージが届くまで待ってください。',
   'mod.agentStart': '開始: {text}',
   'mod.agentEnd': '完了: {text}',
+  'mod.askedYes': 'はい',
+  'mod.askedNo': 'いいえ',
   'log.bridgeStart': 'ide-bridge: ブリッジを起動できませんでした。{error}',
   'log.subscriptionLost': 'ide-bridge: 購読が切れました。{error}',
   'log.badFrame': 'ide-bridge: 受け取った内容を読めませんでした。{error}',

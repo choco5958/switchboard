@@ -147,6 +147,8 @@ export type QuestionRow = {
   delivered: number
   // 'shell': answered without the app's key (switchboard answer), so not surely by the person.
   answered_from?: string
+  // 1: the session asked it in its answer's text; the mod found it there (mod/hooks/asked.ts).
+  found?: number
 }
 
 const SCHEMA = `
@@ -496,6 +498,7 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
   if (!outboxHadOrigin) db.exec('update outbox set from_app = 1')
   // 'shell' for a decision answered without the app's key (deliveryText).
   addColumns('questions', [['answered_from', "text not null default ''"]])
+  addColumns('questions', [['found', 'integer not null default 0']])
   // A permission answer sealed with the app's key (sealOf): a status written into the database
   // by anything else is no answer.
   addColumns('approvals', [['seal', "text not null default ''"]])
@@ -1826,12 +1829,12 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       if (same) return send(res, 200, { id: same.id, duplicate: true })
       const result = db
         .prepare(
-          `insert into questions (session_id, project, task_title, question, body, options, recommend, reason, created_at, turn_id, request_key)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `insert into questions (session_id, project, task_title, question, body, options, recommend, reason, created_at, turn_id, request_key, found)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           sessionId, projectOf(sessionId), taskTitle, question, str(body.body),
-          JSON.stringify(clean), str(body.recommend), str(body.reason), now(), str(body.turnId), requestKey,
+          JSON.stringify(clean), str(body.recommend), str(body.reason), now(), str(body.turnId), requestKey, body.found === true ? 1 : 0,
         )
       const owner = taskTitle ? taskByTitle(sessionId, taskTitle) : undefined
       if (owner) revive(owner.id)
@@ -1842,6 +1845,22 @@ export function createBridge(dbPath: string, locale = systemLocale(), options: B
       telegram.posted(posted)
       if (away()) void notifyPhones({ title: say('mobile.push.question', { project: posted.project }), body: cut(maskSecrets(posted.question), 160), tag: `q${id}`, tab: 'decisions' })
       return send(res, 200, { id })
+    }
+
+    // The person went on in the session's terminal: what was found in its last answer was read
+    // there, so it closes with nothing sent. A question they put on hold stays.
+    if (method === 'POST' && path === '/questions/withdraw') {
+      const sessionId = str((await readJson(req)).sessionId)
+      if (!sessionId) return send(res, 400, { error: say('bridge.noSessionFound', { id: '' }) })
+      if (!asSession(sessionId)) return notYours(sessionId)
+      const open = stmt("select * from questions where session_id = ? and found = 1 and status = 'pending'").all(sessionId) as QuestionRow[]
+      const memo = say('bridge.foundContinued')
+      for (const q of open) {
+        stmt("update questions set status = 'answered', choice = null, memo = ?, answered_at = ?, delivered = 1 where id = ?").run(memo, now(), q.id)
+        telegram.answeredElsewhere(q, null, memo)
+      }
+      if (open.length > 0) changed('questions')
+      return send(res, 200, { withdrawn: open.length })
     }
 
     const answer = path.match(/^\/questions\/(\d+)\/(answer|hold)$/)

@@ -116,6 +116,8 @@ export const ko = {
   'mod.denyPaused': 'IDE에서 일시정지했습니다. 도구를 쓰지 말고 재개 메시지가 올 때까지 기다리세요.',
   'mod.agentStart': '시작: {text}',
   'mod.agentEnd': '끝: {text}',
+  'mod.askedYes': '예',
+  'mod.askedNo': '아니요',
   'log.bridgeStart': 'ide-bridge: 브리지를 시작하지 못했습니다. {error}',
   'log.subscriptionLost': 'ide-bridge: 구독이 끊겼습니다. {error}',
   'log.badFrame': 'ide-bridge: 받은 내용을 읽지 못했습니다. {error}',

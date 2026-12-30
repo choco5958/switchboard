@@ -111,6 +111,8 @@ export const en: Dict = {
   'mod.denyPaused': 'Paused from the IDE. Use no tools and wait for the message to resume.',
   'mod.agentStart': 'Started: {text}',
   'mod.agentEnd': 'Done: {text}',
+  'mod.askedYes': 'Yes',
+  'mod.askedNo': 'No',
   'log.bridgeStart': 'ide-bridge: could not start the bridge. {error}',
   'log.subscriptionLost': 'ide-bridge: the subscription dropped. {error}',
   'log.badFrame': 'ide-bridge: could not read what arrived. {error}',

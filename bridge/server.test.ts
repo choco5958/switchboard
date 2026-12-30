@@ -112,6 +112,21 @@ test('the same question is posted once: by its call id, or while the first still
   assert.notEqual((await ask({ requestKey: 'toolu_3' })).json.id, first.id)
 })
 
+test('questions found in an answer close when the person goes on in the terminal, others stay', async () => {
+  await call('POST', '/sessions', { id: 'fnd-1', cwd: '/work/found' })
+  const ask = async (question: string, found?: boolean) => (await call('POST', '/questions', { sessionId: 'fnd-1', question, options: [{ key: 'a', label: '예' }], found })).json.id as number
+  const [posted, open, held] = [await ask('올린 질문'), await ask('찾은 질문', true), await ask('보류한 질문', true)]
+  await call('POST', `/questions/${held}/hold`)
+  assert.equal((await call('POST', '/questions/withdraw', { sessionId: 'fnd-1' })).json.withdrawn, 1)
+  const rows = (await call('GET', '/state')).json.questions as { id: number; status: string; found: number; delivered: number }[]
+  const row = (id: number) => rows.find(q => q.id === id)
+  assert.deepEqual([posted, open, held].map(id => [row(id)?.status, row(id)?.found]), [['pending', 0], ['answered', 1], ['held', 1]])
+  // Nothing goes into the session for it, and a late answer is refused.
+  assert.deepEqual((await call('POST', '/deliveries/take', { sessionId: 'fnd-1' })).json.items, [])
+  assert.equal((await call('POST', `/questions/${open}/answer`, { choice: 'a' })).status, 409)
+  assert.equal((await call('POST', '/questions/withdraw', { sessionId: 'fnd-1' })).json.withdrawn, 0)
+})
+
 test('a session reports what its turn is doing', async () => {
   assert.equal((await call('POST', '/sessions/activity', { sessionId: 's1', state: 'busy' })).status, 400)
   await call('POST', '/sessions/activity', { sessionId: 's1', state: 'working', openTools: 2 })

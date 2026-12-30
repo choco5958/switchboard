@@ -65,8 +65,8 @@ test('an exit removes them', async ($, on) => {
 })
 
 // A bridge that starts and gives the session a token at its first registration; `saved`: the
-// token this session kept from before.
-function bridged(on: On, saved?: string) {
+// token this session kept from before; `routes`: what the bridge answers a call it is asked about.
+function bridged(on: On, saved?: string, routes: (path: string, body: string) => unknown = () => undefined) {
   const store = new Map<string, unknown>(saved ? [['token:s1', saved]] : [])
   const w = { store, registrations: [] as { body: string; header: string }[], spawns: [] as { argv: readonly string[]; input?: string }[] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -94,7 +94,8 @@ function bridged(on: On, saved?: string) {
       w.registrations.push({ body: e.init?.body ?? '', header: e.init?.headers?.['x-switchboard-session'] ?? '' })
       return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(saved ? { id: 's1' } : { id: 's1', token: 'tk-1' }) } }
     }
-    return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+    const json = routes(e.url.replace('http://bridge', ''), e.init?.body ?? '{}')
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(json ?? {}) } }
   })
   on('tool.register', (_, e) => ({ value: { tool: e.name } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -125,4 +126,69 @@ test('a session that kept its token registers again with it', async ($, on) => {
   await clock.settle()
   expect(w.registrations[0]!.header).toBe('tk-old')
   expect(w.spawns[0]!.input).toBe('x-switchboard-session: tk-old\n')
+})
+
+// A bridge with the setting on (or off), and a model that finds one question.
+function asking(on: On, findQuestions: boolean, reply: () => Promise<string> = async () => JSON.stringify({ items: [{ quote: 'Deploy it now?', about: '', yes_no: true, options: [], recommend: '', why: '' }] })) {
+  const seen = { calls: 0, posted: [] as Record<string, unknown>[], withdrawn: 0 }
+  bridged(on, undefined, (path, body) => {
+    if (path === '/state') return { settings: { lang: 'en', findQuestions }, questions: [] }
+    if (path === '/questions/withdraw') seen.withdrawn++
+    if (path === '/questions') seen.posted.push(JSON.parse(body))
+  })
+  on('model.complete', async () => {
+    seen.calls++
+    return { value: { isAnswered: true, text: await reply(), usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  return seen
+}
+
+const ended = { answer: 'Tests pass. Deploy it now?', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' as const }
+const typed = { text: 'go on', origin: { kind: 'composer' as const } }
+
+test('a question asked in the answer goes to the queue when the setting is on', async ($, on) => {
+  const clock = mock.clock(on, { now: 100_000 })
+  const seen = asking(on, true)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.turn.complete({ ...ended, answer: 'All 12 tests pass.' })
+  await clock.settle()
+  expect(seen.calls).toBe(0)
+  await $.turn.complete({ ...ended, isAborted: true })
+  await clock.settle()
+  expect(seen.calls).toBe(0)
+  await $.turn.complete(ended)
+  await clock.settle()
+  expect(seen.calls).toBe(1)
+  expect(seen.posted.map(q => [q.question, q.found, q.requestKey])).toEqual([['Tests pass. Deploy it now?', true, 'found:t1:0']])
+  // The person goes on in the terminal: the bridge closes what was found.
+  await $.prompt.submit(typed)
+  expect(seen.withdrawn).toBe(1)
+})
+
+test('with the setting off no model is called', async ($, on) => {
+  const clock = mock.clock(on, { now: 100_000 })
+  const seen = asking(on, false)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.turn.complete(ended)
+  await clock.settle()
+  expect([seen.calls, seen.posted.length]).toEqual([0, 0])
+})
+
+test('a question the person replied to while the model read it is not posted', async ($, on) => {
+  const clock = mock.clock(on, { now: 100_000 })
+  let answer = (_: string) => {}
+  const seen = asking(on, true, () => new Promise(resolve => (answer = resolve)))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.turn.complete(ended)
+  await clock.settle()
+  expect(seen.calls).toBe(1)
+  await $.prompt.submit(typed)
+  answer(JSON.stringify({ items: [{ quote: 'Deploy it now?', about: '', yes_no: true, options: [], recommend: '', why: '' }] }))
+  await clock.settle()
+  expect(seen.posted).toEqual([])
 })

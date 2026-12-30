@@ -8,6 +8,7 @@ import { currentLang, langOfState, sessionLang, setLang, t } from './i18n.ts'
 import { SESSION_HEADER, bridgeFetch, startArgv, streamArgv } from './link.ts'
 import { BROWSER_TOOLS, cancelText, delegatedText, peersText, sentText, toolDefs, worktreeRoot, type Peer } from './tools.ts'
 import { waitApproval } from './approval.ts'
+import { ASK_SCHEMA, ASK_SYSTEM, askPrompt, askedIn, mayAsk } from './asked.ts'
 
 // The mod connects this Claude Code session to the Switchboard bridge:
 // questions and task state go out over the bridge's socket (TCP on Windows: link.ts),
@@ -42,6 +43,10 @@ let cwd = ''
 // program that knows the session's id cannot act as it. '' with a bridge from before tokens.
 let sessionToken = ''
 let subscribed = false
+// A person is at this session (not `claude -p`), and how many prompts they have sent: an answer
+// they have already replied to asks nothing any more.
+let interactive = false
+let personPrompts = 0
 // The main loop is mid-turn: what arrives now waits and goes in as one prompt
 // when the turn completes.
 let busy = false
@@ -492,6 +497,27 @@ async function pendingContext($: Engine): Promise<string | undefined> {
   return `${t(lang, 'mod.pending')}\n${lines.join('\n')}`
 }
 
+// Turned on in the app (settings.findQuestions): what the turn's answer asks the person in its
+// text goes to the decision queue too. A small model finds it, on this session's own login.
+async function findAsked($: Engine, answer: string, turnId: string): Promise<void> {
+  if (!interactive || !mayAsk(answer)) return
+  const prompts = personPrompts
+  const state = await call($, 'GET', '/state')
+  if (!state.ok || (state.json.settings as Record<string, unknown> | undefined)?.findQuestions !== true) return
+  const waiting = ((state.json.questions ?? []) as { session_id: string; status: string; question: string }[])
+    .filter(q => q.session_id === sessionId && q.status !== 'answered')
+    .map(q => q.question)
+  const reply = await $.model.complete({ model: 'haiku', system: ASK_SYSTEM, prompt: askPrompt(answer, waiting), schema: ASK_SCHEMA, maxTokens: 2000, timeoutMs: 60_000 })
+  if (!reply.isAnswered) return
+  const lang = langOfState(state.json)
+  const asked = askedIn(reply.text, answer, waiting, { yes: t(lang, 'mod.askedYes'), no: t(lang, 'mod.askedNo') })
+  for (const [i, question] of asked.entries()) {
+    // The person wrote to the session meanwhile: they have read it there.
+    if (prompts !== personPrompts) return
+    await call($, 'POST', '/questions', { sessionId, ...question, turnId, requestKey: `found:${turnId}:${i}`, found: true })
+  }
+}
+
 // A tool whose whole work is one bridge call; its result reads `ok(json)` or the failure.
 async function bridgeTool($: Engine, path: string, body: unknown, ok: (json: Record<string, unknown>) => string): Promise<{ result: string }> {
   const reply = await call($, 'POST', path, body).catch((error: unknown): Reply => ({ ok: false, status: 0, json: { error: String(error) } }))
@@ -530,6 +556,7 @@ export const register: Register = on => {
     const started = await next(e)
     sessionId = await $.session.id()
     cwd = e.cwd
+    interactive = e.isInteractive
     await restoreTurn($).catch(() => undefined)
     await restore($).catch(() => undefined)
 
@@ -710,6 +737,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind !== 'composer' && e.origin.kind !== 'bridge') return next(e)
+    personPrompts++
+    // The person goes on in the terminal: the questions found in the last answer were read there.
+    if (sessionId) await call($, 'POST', '/questions/withdraw', { sessionId }).catch(() => undefined)
     const extra = restate ? await restateContext($).catch(() => undefined) : await pendingContext($).catch(() => undefined)
     restate = false
     const held = await releaseHeld($).catch(() => [])
@@ -787,6 +817,8 @@ export const register: Register = on => {
       if (answering.length > 0 && sessionId) {
         void sendSurely($, '/messages/turn-end', { sessionId, ids: answering, answer: e.answer, aborted: e.isAborted })
       }
+      // An answer to another session or a scheduled prompt goes back there, not to the person.
+      else if (sessionId && !e.isAborted) void findAsked($, e.answer, e.turnId).catch(() => undefined)
       answering = []
       turnItems = []
       await keepTurn($)
