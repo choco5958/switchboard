@@ -307,6 +307,47 @@ test('a new token never leaves two polling loops, even when the old one slept af
   assert.equal(polls, after)
 })
 
+test('update numbers that start again lower are still confirmed, so no update is handled twice', async () => {
+  const secrets = new Map<string, string>([['telegram.token', '1:T'], ['telegram.chat', '42'], ['telegram.user', '42']])
+  // As Telegram keeps them (tdlib TQueue): an update comes again until a later offset confirms it,
+  // and an offset more than ten past the newest number is none it knows, which confirms nothing.
+  let unread: { update_id: number; callback_query: unknown }[] = []
+  let tail = 0
+  const acks: string[] = []
+  // A press by somebody else: the bot answers it and does nothing more.
+  const push = (update_id: number, id: string) => {
+    unread.push({ update_id, callback_query: { id, from: { id: 99 }, data: 'a:1:a', message: { message_id: 1, chat: { id: 42 } } } })
+    tail = update_id + 1
+  }
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (String(url).endsWith('/answerCallbackQuery')) acks.push(body.callback_query_id)
+    if (!String(url).endsWith('/getUpdates')) return new Response(JSON.stringify({ ok: true, result: true }))
+    if (body.offset <= tail + 10) unread = unread.filter(update => update.update_id >= body.offset)
+    if (unread.length === 0) await new Promise(resolve => setTimeout(resolve, 10))
+    return new Response(JSON.stringify({ ok: true, result: unread }))
+  }) as typeof fetch
+  const telegram = createTelegram({
+    api: 'http://telegram', fetch: fakeFetch, retryMs: 10, pollSeconds: 0,
+    secret: key => secrets.get(key) ?? null,
+    setSecret: (key, value) => (value === null ? secrets.delete(key) : secrets.set(key, value)),
+    lang: () => 'ko', away: () => true, pending: () => [], question: () => undefined, answer: () => undefined, hold: () => undefined,
+    sentMessage: () => null, saveMessage: () => undefined, questionOf: () => null, pendingApprovals: () => [], approval: () => undefined,
+    answerApproval: () => false, approvalMessage: () => null, approvalOf: () => null, saveApprovalMessage: () => undefined, changed: () => undefined, log: () => undefined,
+  })
+  telegram.start()
+  push(900_000_000, 'first')
+  await until(() => acks.includes('first') && unread.length === 0)
+  // More than a week later Telegram has forgotten the queue: the next update gets a new number.
+  tail = 0
+  push(5_000_000, 'second')
+  await until(() => acks.includes('second'))
+  await new Promise(resolve => setTimeout(resolve, 150))
+  telegram.stop()
+  assert.deepEqual(acks, ['first', 'second'])
+  assert.equal(unread.length, 0)
+})
+
 test('a poll whose connection went silent is given up, and the next one is heard', async () => {
   const secrets = new Map<string, string>([['telegram.token', '1:T']])
   const said: string[] = []

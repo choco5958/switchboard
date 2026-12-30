@@ -381,7 +381,10 @@ export function createTelegram(deps: TelegramDeps) {
         wait = 0
         for (const update of updates) {
           if (gen !== generation) return
-          offset = Math.max(offset, update.update_id + 1)
+          // Not the highest number ever seen: after a week without updates (or with another
+          // bot's token) Telegram numbers them anew, perhaps lower. An offset beyond its newest
+          // update confirms nothing, and the same updates would come back with every poll.
+          offset = update.update_id + 1
           await handle(update).catch(error => deps.log(`telegram update: ${String(error)}`))
         }
       } catch (error) {
