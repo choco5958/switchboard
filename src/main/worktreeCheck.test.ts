@@ -79,7 +79,8 @@ test('programs in the folder or below are named, a neighbour with a longer name 
   expect(usersOf('', '/w/tree', 9)).toBe(null)
 })
 
-test.runIf(process.platform === 'darwin')('a real program working there is found', async () => {
+test.runIf(process.platform === 'darwin')('a real program working there is found, the check itself is not', async () => {
+  expect((await checkWorktree(tree, 'work')).users).toEqual([])
   const child = spawn('sleep', ['30'], { cwd: tree })
   try {
     await new Promise(resolve => child.once('spawn', resolve))

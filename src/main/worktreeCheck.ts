@@ -120,13 +120,12 @@ export async function checkWorktree(path: string, branch: string, run: Run = run
     const ran = await git(...args)
     return ran.code === 0 ? ran.out.trim() : ''
   }
-  const [status, ignored, trees, loose, using] = await Promise.all([
+  const [status, ignored, trees, loose] = await Promise.all([
     git('status', '--porcelain', '--no-renames', '-z'),
     git('ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'),
     git('worktree', 'list', '--porcelain', '-z'),
     // None while a branch is checked out: these are commits made on a detached HEAD.
     git('rev-list', '--count', 'HEAD', '--not', '--branches', '--tags', '--remotes'),
-    users(path, run),
   ])
   const base = (await line('rev-parse', '--abbrev-ref', 'origin/HEAD')) || 'main'
   const against = (await line('rev-parse', '--abbrev-ref', `${branch}@{upstream}`)) || base
@@ -142,7 +141,8 @@ export async function checkWorktree(path: string, branch: string, run: Run = run
     base,
     kept: files.kept,
     loose: Number(loose.out) || 0,
-    users: using,
+    // Last: the git runs above work in the folder too, and would be counted.
+    users: await users(path, run),
     unread: [status, ignored, loose].some(ran => ran.code !== 0) || !files.whole,
   }
 }
