@@ -217,6 +217,13 @@ export function createTelegram(deps: TelegramDeps) {
       ].filter((line, i, all) => !(i === all.length - 1 && line === '')).join('\n'),
     )
 
+  // The answer to a button press only ends the button's spinner and shows a word. Telegram refuses
+  // it for a press it hands over late, after a lost connection or a sleeping computer ("query is
+  // too old and response timeout expired"). The press itself still counts: what it asked for is
+  // done and its message is edited, as for one answered in time.
+  const ack = (press: { id: string }, text?: string) =>
+    call('answerCallbackQuery', { callback_query_id: press.id, ...(text ? { text } : {}) }).catch(error => deps.log(`telegram press: ${String(error)}`))
+
   const closeMessage = async (questionId: number, text: string) => {
     const messageId = deps.sentMessage(questionId)
     if (!messageId || !chat()) return
@@ -287,7 +294,7 @@ export function createTelegram(deps: TelegramDeps) {
     const press = update.callback_query
     if (press) {
       if (press.from.id !== user() || press.message?.chat.id !== chat()) {
-        await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.notYou') })
+        await ack(press, say('telegram.notYou'))
         return
       }
       const [kind, id, key] = (press.data ?? '').split(':')
@@ -299,15 +306,15 @@ export function createTelegram(deps: TelegramDeps) {
         // Only the buttons of this ask's own message: an old message's buttons (a database made
         // again numbers asks from 1) do nothing.
         if (!a || a.status !== 'pending' || messageId === undefined || deps.approvalMessage(a.id) !== messageId) {
-          await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.approvalGone') })
+          await ack(press, say('telegram.approvalGone'))
           return
         }
         if (key === 'allow' && !allowsHere(a)) {
-          await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.allowElsewhere') })
+          await ack(press, say('telegram.allowElsewhere'))
           return
         }
         if (kind === 'p' && key === 'allow') {
-          await call('answerCallbackQuery', { callback_query_id: press.id })
+          await ack(press)
           await call('editMessageText', {
             chat_id: chat(),
             message_id: messageId,
@@ -317,7 +324,7 @@ export function createTelegram(deps: TelegramDeps) {
           return
         }
         if (key === 'back') {
-          await call('answerCallbackQuery', { callback_query_id: press.id })
+          await ack(press)
           const { text, keyboard } = approvalMessage(a, deps.lang())
           await call('editMessageText', { chat_id: chat(), message_id: messageId, text, reply_markup: { inline_keyboard: keyboard } })
           return
@@ -325,24 +332,24 @@ export function createTelegram(deps: TelegramDeps) {
         const decision = kind === 'P' && key === 'allow' ? 'allow' : key === 'deny' ? 'deny' : key === 'terminal' ? 'terminal' : null
         if (!decision) return
         deps.answerApproval(a.id, decision)
-        await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.sent') })
+        await ack(press, say('telegram.sent'))
         await call('editMessageText', { chat_id: chat(), message_id: messageId, text: approvalClosedText(a, decision, 'telegram') })
         return
       }
       const q = deps.question(Number(id))
       if (!q || q.status === 'answered' || deps.sentMessage(q.id) !== press.message?.message_id) {
-        await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.already', { id: Number(id) }) })
+        await ack(press, say('telegram.already', { id: Number(id) }))
         return
       }
       if (kind === 'h') {
         deps.hold(q.id)
-        await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.held') })
+        await ack(press, say('telegram.held'))
         return
       }
       const choice = options(q).some(o => o.key === key) ? key! : null
       if (!choice) return
       deps.answer(q.id, choice, null)
-      await call('answerCallbackQuery', { callback_query_id: press.id, text: say('telegram.sent') })
+      await ack(press, say('telegram.sent'))
       await closeMessage(q.id, answeredText(q, choice, null, 'telegram'))
     }
   }

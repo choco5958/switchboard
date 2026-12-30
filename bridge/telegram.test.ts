@@ -27,6 +27,9 @@ const fake = createServer((req, res) => {
       return queued.length > 0 ? take() : setTimeout(take, 30)
     }
     calls.push({ method, body })
+    // A press handed over late: Telegram takes no answer to it any more.
+    if (method === 'answerCallbackQuery' && String(body.callback_query_id).startsWith('late'))
+      return res.end(JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: query is too old and response timeout expired or query ID is invalid' }))
     if (method === 'getMe') return reply({ username: 'sb_test_bot' })
     if (method === 'sendMessage') return reply({ message_id: messageId++ })
     reply(true)
@@ -217,6 +220,30 @@ test('Telegram refuses to allow what it cannot show whole, buttons of another me
   queued.push({ message: { message_id: 311, chat: { id: 42, type: 'private' }, from: { id: 42 }, text: `/start ${pair.code}` } })
   await until(() => sent('sendMessage').filter(c => c.body.chat_id === 42 && /연결되었습니다/.test(c.body.text ?? '')).length > paired)
   assert.equal((bridge.db.prepare("select value from secrets where key = 'telegram.chat'").get() as { value: string }).value, '42')
+})
+
+test('a press Telegram hands over late still counts, though Telegram takes no answer to it', async () => {
+  const id = (await call('POST', '/approvals', { sessionId: 'tg-1', tool: 'Bash', summary: 'pnpm install', cwd: '/w/shop', requestKey: 'toolu_late1' })).json.id as number
+  await until(() => sent('sendMessage').some(c => c.body.text?.includes(`권한 확인 A${id}`)))
+  const card = messageId - 1
+  const edits = (pattern: RegExp) => sent('editMessageText').filter(c => c.body.message_id === card && pattern.test(c.body.text))
+  // The first press of allow shows the command again with the second button.
+  queued.push({ callback_query: { id: 'late1', from: { id: 42 }, data: `p:${id}:allow`, message: { message_id: card, chat: { id: 42 } } } })
+  await until(() => edits(/정말 허용할까요/).length === 1)
+  assert.equal((await call('GET', `/approvals/${id}`)).json.status, 'pending')
+  // The second allows, and the message says so with no buttons left.
+  queued.push({ callback_query: { id: 'late2', from: { id: 42 }, data: `P:${id}:allow`, message: { message_id: card, chat: { id: 42 } } } })
+  await until(() => edits(/허용함/).length === 1)
+  assert.equal(edits(/허용함/)[0]!.body.reply_markup, undefined)
+  assert.equal((await call('GET', `/approvals/${id}`)).json.status, 'allow')
+
+  const { json: q } = await call('POST', '/questions', { sessionId: 'tg-1', question: '늦게 온 답도 받을까?', options: [{ key: 'a', label: '예' }, { key: 'b', label: '아니요' }] })
+  await until(() => sent('sendMessage').some(c => c.body.text?.includes(`Q${q.id}`)))
+  const asked = messageId - 1
+  queued.push({ callback_query: { id: 'late3', from: { id: 42 }, data: `a:${q.id}:a`, message: { message_id: asked, chat: { id: 42 } } } })
+  await until(() => sent('editMessageText').some(c => c.body.message_id === asked && /답함: \(a\) 예/.test(c.body.text)))
+  assert.equal((await call('GET', '/state')).json.questions.find((one: { id: number }) => one.id === q.id).status, 'answered')
+  assert.deepEqual(sent('answerCallbackQuery').filter(c => String(c.body.callback_query_id).startsWith('late')).map(c => c.body.callback_query_id), ['late1', 'late2', 'late3'])
 })
 
 test('at the desk nothing goes out; leaving sends what waits', async () => {
